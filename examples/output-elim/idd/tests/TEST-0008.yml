@@ -1,0 +1,12 @@
+uid: TEST-0008
+type: test
+status: proposed
+title: The critical response cut gives the same logits for one and three threads
+text: tests/test-output-elim.cpp
+normative: false
+links:
+- target: REQ-0006
+  type: verifies
+  stamp: sha256:173104166fffff608fb650113bdade9a24d4a7fdeec5e6af00042ec4d4ee6388
+attrs:
+  origin: ai

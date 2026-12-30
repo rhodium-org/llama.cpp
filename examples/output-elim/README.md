@@ -29,6 +29,30 @@ With N = 64 and Q4_K_M, generation is about 1.3x faster; an output layer that co
 The same token as with all logits was chosen at 948 of 960 positions. In 10 of the 12 others the winner was still
 kept: the full path quantizes the hidden state and this one does not, which can swap two close tokens.
 
+Greedy generation of 128 tokens gave the same text as with all logits for two of three prompts; the third took another
+path after 247 bytes, at the same place for both cuts described here.
+
+## Critical response as the second cut
+
+`--output-elim-optimism I` replaces the fixed cut after the second round. The response `r` of a token is the
+probability that it ends above the current leader once the unread coordinates are added, `r_b` is the average response
+of the vocabulary, and a token is kept if `r > (1 + I*r_b)/(2 + I - r_b)`. This is the critical response of the
+"secret optimist" variant of stochastic search (H. J. Grech-Cini, *Locating Facial Features*, PhD thesis, University of
+Reading, 1995, appendix).
+
+Q4_K_M, N = 64, 960 tokens, same setup as above:
+
+| Second cut | Exact logits, mean / median | Winner kept | Output layer, ms | Speedup |
+|---|---|---|---|---|
+| fixed      | 592 / 592 | 958 | 1.8 | 1.31x |
+| I = 100    | 77 / 35   | 905 | 2.5 | 1.25x |
+| I = 1000   | 245 / 100 | 945 | 2.7 | 1.25x |
+| I = 10000  | 474 / 221 | 955 | 2.6 | 1.25x |
+| I = 100000 | 626 / 345 | 957 | 2.7 | 1.24x |
+
+The dial works, but it is not faster than the fixed cut: exact logits cost little (77 or 626 of them differ by
+about 0.2 ms), and finding the leader across all threads costs more than it saves. The fixed cut stays the default.
+
 ## Limits
 
 - Dropped tokens have no probability. Greedy and top-k sampling with a small k are close to the full output layer;

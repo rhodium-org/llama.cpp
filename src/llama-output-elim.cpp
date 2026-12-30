@@ -99,7 +99,7 @@ static void read_row(const ggml_tensor * w, int64_t i, float * dst) {
 }
 
 std::unique_ptr<llama_output_elim> llama_output_elim::init(
-        const ggml_tensor * weight, const ggml_tensor * same, int32_t n_coords, int n_threads) {
+        const ggml_tensor * weight, const ggml_tensor * same, int32_t n_coords, float optimism, int n_threads) {
     // a repacked or device weight has no readable rows
     auto readable = [](const ggml_tensor * t) {
         return t && t->data && t->buffer && ggml_backend_buffer_is_host(t->buffer) &&
@@ -117,6 +117,7 @@ std::unique_ptr<llama_output_elim> llama_output_elim::init(
     const int64_t n_vocab = w->ne[1];
 
     res->w        = w;
+    res->optimism = optimism;
     res->n_embd   = n_embd;
     res->n_vocab  = n_vocab;
     res->n_coords = std::min<int64_t>(GGML_PAD(std::min(n_coords, 1024), 8), n_embd/16*8);
@@ -192,6 +193,15 @@ std::unique_ptr<llama_output_elim> llama_output_elim::init(
 }
 
 void llama_output_elim::compute(const float * h, float * logits, int ith, int nth) const {
+    run(h, logits, true, ith, nth);
+}
+
+void llama_output_elim::score(const float * h, float * scores, int ith, int nth) const {
+    run(h, scores, false, ith, nth);
+}
+
+// exact = false stops after the scores of the second round and writes them in logit units, up to a common shift
+void llama_output_elim::run(const float * h, float * logits, bool exact, int ith, int nth) const {
     // coordinates ordered by how much they can separate tokens, all threads get the same order
     std::vector<float>   weight(n_embd);
     std::vector<int32_t> order(n_embd);
@@ -269,6 +279,16 @@ void llama_output_elim::compute(const float * h, float * logits, int ith, int nt
                 score[i] += (int32_t) c[k]*col[keep[i]];
             }
         }
+        if (!exact) {
+            for (size_t i = 0; i < keep.size(); ++i) {
+                const int64_t t = token(chunk, keep[i]);
+                if (t < n_vocab) {
+                    logits[t] = score[i]*(cmax/8191.0f);
+                }
+            }
+            continue;
+        }
+
         std::vector<int32_t> last;
         select(score, std::max<size_t>(1, keep.size()/keep_frac), last);
 
@@ -277,6 +297,54 @@ void llama_output_elim::compute(const float * h, float * logits, int ith, int nt
             if (t < n_vocab) {
                 read_row(w, t, row.data());
                 logits[t] = dot(row.data(), h, n_embd);
+            }
+        }
+    }
+}
+
+// The response of a token is the probability that it ends above the current leader once the unread coordinates are added,
+// which are taken as independent with their known spread. Tokens with a response above the critical response are kept.
+void llama_output_elim::finish(const float * h, const float * scores, float * logits, int ith, int nth) const {
+    std::vector<float> var(n_embd);
+    for (int64_t j = 0; j < n_embd; ++j) {
+        var[j] = h[j]*h[j]*sd[j]*sd[j];
+    }
+    std::nth_element(var.begin(), var.begin() + 2*n_coords - 1, var.end(), std::greater<float>());
+    const float sigma = std::sqrt(2.0f*std::accumulate(var.begin() + 2*n_coords, var.end(), 0.0f)) + 1e-20f;
+
+    float best = -INFINITY;
+    for (int64_t t = 0; t < n_vocab; ++t) {
+        best = std::max(best, scores[t]);
+    }
+
+    // background response, from one token in 8; the tokens dropped in the first round count as 0
+    auto response = [](float z) { return 0.5f*std::erfc(z*(float) M_SQRT1_2); }; // z = distance to the leader in sigmas
+    double sum = 0.0;
+    int64_t n = 0;
+    for (int64_t t = 0; t < n_vocab; t += 8, ++n) {
+        if (scores[t] != -INFINITY) {
+            sum += response((best - scores[t])/sigma);
+        }
+    }
+    const float r_c = critical_response(sum/n, optimism);
+
+    // the response falls with the distance, so the cut is a distance
+    float z0 = 0.0f, z1 = 12.0f;
+    for (int k = 0; k < 24; ++k) {
+        const float z = 0.5f*(z0 + z1);
+        (response(z) > r_c ? z0 : z1) = z;
+    }
+    const float cut = best - z1*sigma;
+
+    std::vector<float> row(n_embd);
+    for (int64_t t0 = ith*block; t0 < n_vocab; t0 += nth*block) {
+        for (int64_t t = t0; t < std::min(t0 + block, n_vocab); ++t) {
+            // the leader itself is always kept
+            if (scores[t] > cut || scores[t] == best) {
+                read_row(w, t, row.data());
+                logits[t] = dot(row.data(), h, n_embd);
+            } else {
+                logits[t] = -INFINITY;
             }
         }
     }
@@ -291,5 +359,27 @@ ggml_tensor * llama_output_elim::build(ggml_context * ctx, ggml_tensor * cur) co
         }
     };
     ggml_tensor * args[] = { cur };
+    if (optimism >= 0.0f) {
+        auto fun_score = [](ggml_tensor * dst, int ith, int nth, void * userdata) {
+            const ggml_tensor * h = dst->src[0];
+            for (int64_t i = 0; i < h->ne[1]; ++i) {
+                ((const llama_output_elim *) userdata)->score(
+                        (const float *) ((const char *) h->data + i*h->nb[1]), (float *) ((char *) dst->data + i*dst->nb[1]), ith, nth);
+            }
+        };
+        auto fun_finish = [](ggml_tensor * dst, int ith, int nth, void * userdata) {
+            const ggml_tensor * h = dst->src[0];
+            const ggml_tensor * s = dst->src[1];
+            for (int64_t i = 0; i < h->ne[1]; ++i) {
+                ((const llama_output_elim *) userdata)->finish(
+                        (const float *) ((const char *) h->data + i*h->nb[1]), (const float *) ((const char *) s->data + i*s->nb[1]),
+                        (float *) ((char *) dst->data + i*dst->nb[1]), ith, nth);
+            }
+        };
+        auto * self = const_cast<llama_output_elim *>(this);
+        ggml_tensor * scores = ggml_custom_4d(ctx, GGML_TYPE_F32, n_vocab, cur->ne[1], 1, 1, args, 1, fun_score, GGML_N_TASKS_MAX, self);
+        ggml_tensor * args2[] = { cur, scores };
+        return ggml_custom_4d(ctx, GGML_TYPE_F32, n_vocab, cur->ne[1], 1, 1, args2, 2, fun_finish, GGML_N_TASKS_MAX, self);
+    }
     return ggml_custom_4d(ctx, GGML_TYPE_F32, n_vocab, cur->ne[1], 1, 1, args, 1, fun, GGML_N_TASKS_MAX, const_cast<llama_output_elim *>(this));
 }

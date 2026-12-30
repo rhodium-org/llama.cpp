@@ -41,8 +41,10 @@ int main() {
         float * wd = (float *) w->data;
         for (int i = 0; i < n_embd*n_vocab; ++i) { wd[i] = g(rng); }
 
-        auto elim = llama_output_elim::init(w, nullptr, 64, 3);
-        assert(elim);
+        auto elim = llama_output_elim::init(w, nullptr, 64, 1000.0f, 3);
+        auto strict = llama_output_elim::init(w, nullptr, 64, 0.0f, 3);
+        assert(elim && strict);
+        assert(std::fabs(llama_output_elim::critical_response(0.0625f, 0.0f) - 1.0f/(2.0f - 0.0625f)) < 1e-6f);
         for (int rep = 0; rep < 8; ++rep) {
             // a hidden state that points at one token, as a confident model produces
             const int win = rng()%n_vocab;
@@ -53,6 +55,26 @@ int main() {
             elim->compute(h.data(), l1.data(), 0, 1);
             for (int ith = 0; ith < 3; ++ith) { elim->compute(h.data(), l3.data(), ith, 3); }
             assert(l1 == l3); // every token written, same result for any number of threads
+
+            // the critical response cut: same result for any number of threads, exact logits, more optimism keeps more
+            {
+                std::vector<float> s(n_vocab, NAN), s3(n_vocab, NAN), r1(n_vocab, NAN), r3(n_vocab, NAN), few(n_vocab, NAN);
+                elim->score(h.data(), s.data(), 0, 1);
+                for (int ith = 0; ith < 3; ++ith) { elim->score(h.data(), s3.data(), ith, 3); }
+                assert(s == s3);
+                elim->finish(h.data(), s.data(), r1.data(), 0, 1);
+                for (int ith = 0; ith < 3; ++ith) { elim->finish(h.data(), s.data(), r3.data(), ith, 3); }
+                assert(r1 == r3);
+                strict->finish(h.data(), s.data(), few.data(), 0, 1);
+                int n_few = 0;
+                for (int i = 0; i < n_vocab; ++i) {
+                    assert(std::isinf(r1[i]) || std::fabs(r1[i] - dot_ref(wd + (size_t) i*n_embd, h.data(), n_embd)) < 0.05f);
+                    assert(std::isinf(few[i]) || few[i] == r1[i]);
+                    n_few += !std::isinf(few[i]);
+                }
+                assert(n_few >= 1);
+                assert(std::max_element(r1.begin(), r1.end()) - r1.begin() == win);
+            }
 
             int n_kept = 0;
             for (int i = 0; i < n_vocab; ++i) {

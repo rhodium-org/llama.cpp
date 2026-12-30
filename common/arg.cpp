@@ -3119,6 +3119,16 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_env("LLAMA_ARG_OUTPUT_ELIM"));
     add_opt(common_arg(
+        {"--output-elim-optimism"}, "I",
+        "with --output-elim: keep the tokens whose response exceeds the critical response (1 + I*r_b)/(2 + I - r_b), larger keeps more, try 10000 (default: keep a fixed number of tokens) [EXPERIMENTAL]",
+        [](common_params & params, const std::string & value) {
+            params.output_elim_optimism = std::stof(value);
+            if (!(params.output_elim_optimism >= 0.0f)) {
+                throw std::invalid_argument("--output-elim-optimism must not be negative");
+            }
+        }
+    ).set_env("LLAMA_ARG_OUTPUT_ELIM_OPTIMISM"));
+    add_opt(common_arg(
         {"--op-offload"},
         {"--no-op-offload"},
         string_format("whether to offload host tensor operations to device (default: %s)", params.no_op_offload ? "false" : "true"),

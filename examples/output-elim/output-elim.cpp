@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -28,13 +29,15 @@ static std::vector<int> top(const float * l, int n, int k) {
 
 int main(int argc, char ** argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: %s model.gguf text.txt n_coords [n_tokens=256] [n_threads=4] [skip_tokens=0]\n", argv[0]);
+        fprintf(stderr, "usage: %s model.gguf text.txt n_coords [n_tokens=256] [n_threads=4] [skip_tokens=0] [optimism=-1]\n", argv[0]);
         return 1;
     }
     const int n_coords = atoi(argv[3]);
     const int n_tokens = argc > 4 ? atoi(argv[4]) : 256;
     const int n_thr    = argc > 5 ? atoi(argv[5]) : 4;
     const int skip     = argc > 6 ? atoi(argv[6]) : 0;
+
+    const float optimism = argc > 7 ? atof(argv[7]) : -1.0f;
 
     std::ifstream f(argv[2]);
     const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -61,6 +64,7 @@ int main(int argc, char ** argv) {
         cp.n_ctx = n_tokens + 8;
         cp.n_threads = cp.n_threads_batch = n_thr;
         cp.n_output_elim = i == 1 ? n_coords : 0;
+        cp.output_elim_optimism = optimism;
         ctx[i] = llama_init_from_model(model, cp);
         if (!ctx[i]) { return 1; }
     }
@@ -68,6 +72,7 @@ int main(int argc, char ** argv) {
     std::vector<double> ms[3];
     int same = 0, n = 0, in10 = 0, bad = 0, kept = 0;
     double lost = 0.0;
+    std::vector<double> n_exact;
     for (int t = 0; t < n_tokens; ++t) {
         for (int o = 0; o < 3; ++o) {
             const int i = (o + t)%3; // rotate the order so that no context always runs on a warm or cold cache
@@ -91,12 +96,13 @@ int main(int argc, char ** argv) {
             else if (std::fabs(e[v] - a[v]) > 1.0f) { ++bad; }
         }
         lost += z_lost/z;
+        n_exact.push_back(std::count_if(e, e + n_vocab, [](float x) { return !std::isinf(x); }));
         same += ta[0] == te[0];
         kept += !std::isinf(e[ta[0]]);
         for (int v : ta) { in10 += !std::isinf(e[v]); }
         ++n;
     }
-    printf("coords %d threads %d tokens %d agree %d winner_kept %d top10_kept %.4f prob_lost %.6f logit_off_by_1 %d", n_coords, n_thr, n, same, kept, in10/(10.0*n), lost/n, bad);
+    printf("coords %d optimism %g exact_mean %.0f exact_median %.0f threads %d tokens %d agree %d winner_kept %d top10_kept %.4f prob_lost %.6f logit_off_by_1 %d", n_coords, optimism, std::accumulate(n_exact.begin(), n_exact.end(), 0.0)/n, median(n_exact), n_thr, n, same, kept, in10/(10.0*n), lost/n, bad);
     for (int i = 0; i < 3; ++i) { printf(" | %s %.2f ms", names[i], median(ms[i])); }
     const double full = median(ms[0]), elim = median(ms[1]), none = median(ms[2]);
     printf(" | speedup %.2fx of at most %.2fx\n", full/elim, full/none);

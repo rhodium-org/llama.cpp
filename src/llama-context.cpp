@@ -417,7 +417,7 @@ llama_context::llama_context(
     if (params.n_output_elim > 0 && model.output != nullptr) {
         // tied embeddings: the output is a copy of the token embeddings, which stay readable if the output is repacked
         const bool tied = model.tok_embd && strcmp(model.output->name, model.tok_embd->name) == 0;
-        output_elim = llama_output_elim::init(model.output, tied ? model.tok_embd : nullptr, params.n_output_elim, cparams.n_threads);
+        output_elim = llama_output_elim::init(model.output, tied ? model.tok_embd : nullptr, params.n_output_elim, params.output_elim_optimism, cparams.n_threads);
         cparams.output_elim = output_elim.get();
     }
     cparams.kv_unified     = params.kv_unified;
@@ -5438,6 +5438,7 @@ llama_context_params llama_context_default_params() {
         /*.moe_cache_host_size         =*/ 0,
         /*.kv_offload_dir              =*/ nullptr,
         /*.n_output_elim               =*/ 0,
+        /*.output_elim_optimism        =*/ -1.0f,
         /*.abort_callback              =*/ nullptr,
         /*.abort_callback_data         =*/ nullptr,
         /*.embeddings                  =*/ false,

@@ -418,6 +418,8 @@ extern "C" {
 
         int32_t n_output_elim; // score the vocabulary on this many coordinates and compute exact logits for the best tokens only,
                                // the others get -INFINITY, 0 = compute all logits [EXPERIMENTAL]
+        float   output_elim_optimism;  // keep the tokens above the critical response for this optimism, larger keeps more,
+                               // negative = keep a fixed number of tokens [EXPERIMENTAL]
 
         // Abort callback
         // if it returns true, execution of llama_decode() will be aborted

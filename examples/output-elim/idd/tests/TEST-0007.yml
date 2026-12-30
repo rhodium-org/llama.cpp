@@ -1,0 +1,12 @@
+uid: TEST-0007
+type: test
+status: proposed
+title: More optimism never drops a token that less optimism keeps
+text: tests/test-output-elim.cpp
+normative: false
+links:
+- target: REQ-0006
+  type: verifies
+  stamp: sha256:173104166fffff608fb650113bdade9a24d4a7fdeec5e6af00042ec4d4ee6388
+attrs:
+  origin: ai
