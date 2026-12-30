@@ -1,0 +1,9 @@
+uid: INT-0001
+type: intent
+status: proposed
+title: Generate text faster by not computing the logits that cannot win
+text: Most tokens of the vocabulary lose on a few coordinates of the hidden state,
+  so exact logits are computed only for the tokens that might win.
+normative: false
+attrs:
+  origin: ai

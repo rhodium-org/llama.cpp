@@ -3109,6 +3109,16 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ));
     add_opt(common_arg(
+        {"--output-elim"}, "N",
+        string_format("score the vocabulary on N coordinates of the hidden state and compute exact logits for the best tokens only, try 64 (default: %d, 0 = compute all logits) [EXPERIMENTAL]", params.n_output_elim),
+        [](common_params & params, int value) {
+            if (value < 0) {
+                throw std::invalid_argument("--output-elim must not be negative");
+            }
+            params.n_output_elim = value;
+        }
+    ).set_env("LLAMA_ARG_OUTPUT_ELIM"));
+    add_opt(common_arg(
         {"--op-offload"},
         {"--no-op-offload"},
         string_format("whether to offload host tensor operations to device (default: %s)", params.no_op_offload ? "false" : "true"),

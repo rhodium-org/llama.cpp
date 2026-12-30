@@ -1,0 +1,12 @@
+uid: TEST-0002
+type: test
+status: proposed
+title: Survivor logits match a direct dot product
+text: tests/test-output-elim.cpp
+normative: false
+links:
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:03de8b4e99ffe61408efd2960ab2588c9c08add460db0d9bef6c12d538cb6f05
+attrs:
+  origin: ai

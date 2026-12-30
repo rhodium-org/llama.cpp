@@ -1,0 +1,12 @@
+uid: TEST-0003
+type: test
+status: proposed
+title: One and three threads give the same logits
+text: tests/test-output-elim.cpp
+normative: false
+links:
+- target: REQ-0003
+  type: verifies
+  stamp: sha256:da8746e4912d46ec1fc99ae73e78d63f52cc71eb783244bba772c68b3c5f1c9a
+attrs:
+  origin: ai

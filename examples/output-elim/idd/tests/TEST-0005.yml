@@ -1,0 +1,12 @@
+uid: TEST-0005
+type: test
+status: proposed
+title: A bias or scale on the output leaves the graph unchanged
+text: Read build_logits in src/llama-graph.cpp. Not run on such a model yet.
+normative: false
+links:
+- target: REQ-0004
+  type: verifies
+  stamp: sha256:b81ba1923bfd786a1d7e4d31a5bd027746cfa4ad12651c617c80a871b78e5a40
+attrs:
+  origin: ai

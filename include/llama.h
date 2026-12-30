@@ -416,6 +416,9 @@ extern "C" {
         // Linux and macOS only [EXPERIMENTAL]
         const char * kv_offload_dir;
 
+        int32_t n_output_elim; // score the vocabulary on this many coordinates and compute exact logits for the best tokens only,
+                               // the others get -INFINITY, 0 = compute all logits [EXPERIMENTAL]
+
         // Abort callback
         // if it returns true, execution of llama_decode() will be aborted
         // currently works only with CPU execution

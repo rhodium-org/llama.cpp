@@ -1,0 +1,13 @@
+uid: TEST-0001
+type: test
+status: proposed
+title: Greedy text is compared with and without the option
+text: Run llama-completion with --temp 0 with and without --output-elim 64 and compare
+  the text.
+normative: false
+links:
+- target: REQ-0001
+  type: verifies
+  stamp: sha256:c79e9da80d32735390e966794770cc23831d5d5dd60caefd5c5aae13282d065d
+attrs:
+  origin: ai

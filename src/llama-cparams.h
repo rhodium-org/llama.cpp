@@ -9,6 +9,7 @@
 #define LLAMA_MAX_SEQ 256
 
 struct llama_cparams;
+struct llama_output_elim;
 
 // State of a DFly2 draft context. Only the active sequences are packed into the draft graph.
 struct llama_dfly_inputs {
@@ -84,6 +85,8 @@ struct llama_cparams {
     size_t moe_cache_size;
     float  moe_cache_cpu_share;
     size_t moe_cache_host_size;
+
+    const llama_output_elim * output_elim = nullptr; // owned by the context, nullptr = compute all logits
 
     std::string kv_offload_dir; // K/V of the sparse attention layers in a mapped file in this dir, empty = off
 

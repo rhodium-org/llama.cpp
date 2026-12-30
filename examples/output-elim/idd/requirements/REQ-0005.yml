@@ -1,0 +1,12 @@
+uid: REQ-0005
+type: requirement
+status: proposed
+title: Report agreement and speed beside the best possible gain
+text: The comparison tool also times a context that computes no logits.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:087123484bfe433e2d8176ab0878268b08ef20cceac380256ac56d26b4756e77
+attrs:
+  origin: ai

@@ -1,0 +1,12 @@
+uid: REQ-0004
+type: requirement
+status: proposed
+title: Fall back to all logits when the output layer is not a plain product
+text: A LoRA, bias, scale or unreadable matrix disables the elimination.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:087123484bfe433e2d8176ab0878268b08ef20cceac380256ac56d26b4756e77
+attrs:
+  origin: ai

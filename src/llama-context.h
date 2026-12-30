@@ -7,6 +7,7 @@
 #include "llama-adapter.h"
 #include "llama-impl.h"
 #include "llama-memory.h"
+#include "llama-output-elim.h"
 #include "llama-moe-cache.h"
 
 #include "ggml-cpp.h"
@@ -507,6 +508,8 @@ private:
     llm_graph_result * gf_res_prev_active = nullptr;
 
     // DFly2 draft context: the target state that its graph reads and the inputs of the next block
+    std::unique_ptr<llama_output_elim> output_elim;
+
     std::unique_ptr<llama_dfly_inputs> dfly_inputs;
 
     // checks that the context can be the target of this draft and fills dfly_inputs, throws otherwise

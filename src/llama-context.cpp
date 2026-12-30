@@ -413,6 +413,13 @@ llama_context::llama_context(
     }
 
     cparams.op_offload     = params.op_offload;
+
+    if (params.n_output_elim > 0 && model.output != nullptr) {
+        // tied embeddings: the output is a copy of the token embeddings, which stay readable if the output is repacked
+        const bool tied = model.tok_embd && strcmp(model.output->name, model.tok_embd->name) == 0;
+        output_elim = llama_output_elim::init(model.output, tied ? model.tok_embd : nullptr, params.n_output_elim, cparams.n_threads);
+        cparams.output_elim = output_elim.get();
+    }
     cparams.kv_unified     = params.kv_unified;
     cparams.kv_quantized   = ggml_is_quantized(params.type_k) || ggml_is_quantized(params.type_v);
 
@@ -5430,6 +5437,7 @@ llama_context_params llama_context_default_params() {
         /*.moe_cache_cpu_share         =*/ 0.0f,
         /*.moe_cache_host_size         =*/ 0,
         /*.kv_offload_dir              =*/ nullptr,
+        /*.n_output_elim               =*/ 0,
         /*.abort_callback              =*/ nullptr,
         /*.abort_callback_data         =*/ nullptr,
         /*.embeddings                  =*/ false,

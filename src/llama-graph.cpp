@@ -1,5 +1,6 @@
 #include "llama-graph.h"
 
+#include "llama-output-elim.h"
 #include "llama-impl.h"
 #include "llama-model.h"
 #include "llama-moe-cache.h"
@@ -5066,6 +5067,13 @@ void llm_graph_context::build_logits() const {
 
     // the models declare t_logits without expanding it, so the LM head is computed only when it is expanded here
     if (res->t_logits != nullptr) {
+        // only a plain product with the output matrix can be replaced: no LoRA, bias, scale or scaling after it
+        ggml_tensor * head = res->t_logits;
+        if (cparams.output_elim != nullptr && head->op == GGML_OP_MUL_MAT && head->src[0] == model.output &&
+                head->src[2] == nullptr && head->src[3] == nullptr && head->src[1]->type == GGML_TYPE_F32 && head->ne[2] == 1) {
+            res->t_logits = cparams.output_elim->build(ctx0, head->src[1]);
+            cb(res->t_logits, "result_output", -1);
+        }
         ggml_build_forward_expand(gf, res->t_logits);
     }
 }
