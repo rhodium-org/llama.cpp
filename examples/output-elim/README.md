@@ -25,6 +25,9 @@ Qwen2.5-0.5B (vocabulary 151936, hidden size 896), Intel i5-8265U, 4 threads, me
 | Q8_0   | 64  | 256 | 254 | 99%  | 8%   | 24.4      | 19.5      | 17.5      |
 | F16    | 64  | 256 | 255 | 99%  | 8%   | 41.9-42.1 | 32.5      | 29.8      |
 
+The Q4_K_M file averages 6.3 bits per weight: most matrices of this model have rows of 896 weights, which do not fit the
+K formats, so llama-quantize falls back to Q5_0 and Q8_0.
+
 With N = 64 and Q4_K_M, generation is about 1.3x faster; an output layer that cost nothing would give about 1.47x.
 The same token as with all logits was chosen at 948 of 960 positions. In 10 of the 12 others the winner was still
 kept: the full path quantizes the hidden state and this one does not, which can swap two close tokens.

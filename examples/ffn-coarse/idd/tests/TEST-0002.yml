@@ -1,0 +1,12 @@
+uid: TEST-0002
+type: test
+status: proposed
+title: AVX2 and plain kernels agree at the limits
+text: tests/test-ffn-coarse.cpp
+normative: false
+links:
+- target: REQ-0003
+  type: verifies
+  stamp: sha256:67403bb2aea599694930890a72b3b2d1f159337db8c6c74e0d88cfb8b25eaf87
+attrs:
+  origin: ai

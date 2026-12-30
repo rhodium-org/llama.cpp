@@ -3119,6 +3119,16 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_env("LLAMA_ARG_OUTPUT_ELIM"));
     add_opt(common_arg(
+        {"--ffn-coarse"}, "SHARE",
+        "read the feed-forward weights at 2 bits and add a 4-bit correction for this share (0..1) of the inputs, try 0.25 with an F16 model (default: off) [EXPERIMENTAL]",
+        [](common_params & params, const std::string & value) {
+            params.ffn_coarse = std::stof(value);
+            if (!(params.ffn_coarse >= 0.0f && params.ffn_coarse <= 1.0f)) {
+                throw std::invalid_argument("--ffn-coarse must be between 0 and 1");
+            }
+        }
+    ).set_env("LLAMA_ARG_FFN_COARSE"));
+    add_opt(common_arg(
         {"--output-elim-optimism"}, "I",
         "with --output-elim: keep the tokens whose response exceeds the critical response (1 + I*r_b)/(2 + I - r_b), larger keeps more, try 10000 (default: keep a fixed number of tokens) [EXPERIMENTAL]",
         [](common_params & params, const std::string & value) {

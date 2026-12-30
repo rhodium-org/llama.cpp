@@ -1,0 +1,12 @@
+uid: REQ-0002
+type: requirement
+status: proposed
+title: A larger share gives a closer result
+text: The share sets how many input columns are corrected.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:8f1ebfebc630f133082f8e7ace5e0191207477522ef10ee16990146509513eb2
+attrs:
+  origin: ai

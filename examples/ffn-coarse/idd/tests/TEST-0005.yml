@@ -1,0 +1,12 @@
+uid: TEST-0005
+type: test
+status: proposed
+title: The option is off by default
+text: 'Read llama_context_default_params: ffn_coarse is negative.'
+normative: false
+links:
+- target: REQ-0001
+  type: verifies
+  stamp: sha256:02c7144511a48aca6cbf739f9ce84120d69085ec8963943ff69eb4be2119b82f
+attrs:
+  origin: ai

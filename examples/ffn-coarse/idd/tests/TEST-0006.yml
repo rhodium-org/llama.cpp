@@ -1,0 +1,12 @@
+uid: TEST-0006
+type: test
+status: proposed
+title: Choices of two models can be compared token by token
+text: Run llama-ffn-coarse on the same tokens with two models.
+normative: false
+links:
+- target: REQ-0006
+  type: verifies
+  stamp: sha256:536f56d81c28114fcb06d7bb5cd56610aa60fef7c6492a1843d5ffdc34a2577a
+attrs:
+  origin: ai

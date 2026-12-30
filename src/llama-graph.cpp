@@ -1,6 +1,7 @@
 #include "llama-graph.h"
 
 #include "llama-output-elim.h"
+#include "llama-ffn-coarse.h"
 #include "llama-impl.h"
 #include "llama-model.h"
 #include "llama-moe-cache.h"
@@ -1975,6 +1976,14 @@ ggml_tensor * llm_graph_context::build_mul_act(ggml_tensor * a, ggml_tensor * b)
 ggml_tensor * llm_graph_context::build_lora_mm(
           ggml_tensor * w,
           ggml_tensor * cur) const {
+    // approximate feed-forward weights, not combined with LoRA or scaled weights
+    if (cparams.ffn_coarse != nullptr && loras->empty() && get_weight_scale(w) == nullptr && get_input_scale(w) == nullptr) {
+        ggml_tensor * res = cparams.ffn_coarse->build(ctx0, w, cur);
+        if (res != nullptr) {
+            return res;
+        }
+    }
+
     // a Hadamard-folded weight reads the transformed input; a LoRA delta lives in the primal basis and reads `cur`
     ggml_tensor * cur_mm = build_hadamard_input(w, cur);
 

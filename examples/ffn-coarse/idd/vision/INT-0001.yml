@@ -1,0 +1,9 @@
+uid: INT-0001
+type: intent
+status: proposed
+title: Read fewer weight bits by choosing where to be accurate from the input
+text: All feed-forward weights are read at 2 bits, and a 4-bit correction is read
+  only for the inputs that matter most.
+normative: false
+attrs:
+  origin: ai

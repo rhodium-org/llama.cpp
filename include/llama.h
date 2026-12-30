@@ -420,6 +420,8 @@ extern "C" {
                                // the others get -INFINITY, 0 = compute all logits [EXPERIMENTAL]
         float   output_elim_optimism;  // keep the tokens above the critical response for this optimism, larger keeps more,
                                // negative = keep a fixed number of tokens [EXPERIMENTAL]
+        float   ffn_coarse;            // read the feed-forward weights at 2 bits and correct this share (0..1) of the inputs,
+                               // needs extra memory, best from an F16 model, negative = off [EXPERIMENTAL]
 
         // Abort callback
         // if it returns true, execution of llama_decode() will be aborted

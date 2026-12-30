@@ -1,0 +1,12 @@
+uid: REQ-0003
+type: requirement
+status: proposed
+title: The fast kernels compute the same as the plain ones
+text: Machines without AVX2 use the plain ones.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:8f1ebfebc630f133082f8e7ace5e0191207477522ef10ee16990146509513eb2
+attrs:
+  origin: ai

@@ -414,6 +414,11 @@ llama_context::llama_context(
 
     cparams.op_offload     = params.op_offload;
 
+    if (params.ffn_coarse >= 0.0f) {
+        ffn_coarse = llama_ffn_coarse::init(model, params.ffn_coarse, cparams.n_threads);
+        cparams.ffn_coarse = ffn_coarse.get();
+    }
+
     if (params.n_output_elim > 0 && model.output != nullptr) {
         // tied embeddings: the output is a copy of the token embeddings, which stay readable if the output is repacked
         const bool tied = model.tok_embd && strcmp(model.output->name, model.tok_embd->name) == 0;
@@ -5439,6 +5444,7 @@ llama_context_params llama_context_default_params() {
         /*.kv_offload_dir              =*/ nullptr,
         /*.n_output_elim               =*/ 0,
         /*.output_elim_optimism        =*/ -1.0f,
+        /*.ffn_coarse                  =*/ -1.0f,
         /*.abort_callback              =*/ nullptr,
         /*.abort_callback_data         =*/ nullptr,
         /*.embeddings                  =*/ false,

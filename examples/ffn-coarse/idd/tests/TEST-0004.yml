@@ -1,0 +1,12 @@
+uid: TEST-0004
+type: test
+status: proposed
+title: The graph hook skips LoRA and scaled weights
+text: Read build_lora_mm in src/llama-graph.cpp. Not run with a LoRA yet.
+normative: false
+links:
+- target: REQ-0005
+  type: verifies
+  stamp: sha256:d398047b5a13c1d13a1b07b9b0a99c6b0d140db26f4b7bbaf6ef1ff66eca6500
+attrs:
+  origin: ai

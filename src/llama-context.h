@@ -8,6 +8,7 @@
 #include "llama-impl.h"
 #include "llama-memory.h"
 #include "llama-output-elim.h"
+#include "llama-ffn-coarse.h"
 #include "llama-moe-cache.h"
 
 #include "ggml-cpp.h"
@@ -509,6 +510,7 @@ private:
 
     // DFly2 draft context: the target state that its graph reads and the inputs of the next block
     std::unique_ptr<llama_output_elim> output_elim;
+    std::unique_ptr<llama_ffn_coarse> ffn_coarse;
 
     std::unique_ptr<llama_dfly_inputs> dfly_inputs;
 

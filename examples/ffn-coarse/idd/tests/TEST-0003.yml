@@ -1,0 +1,12 @@
+uid: TEST-0003
+type: test
+status: proposed
+title: One and three threads agree
+text: tests/test-ffn-coarse.cpp
+normative: false
+links:
+- target: REQ-0004
+  type: verifies
+  stamp: sha256:32b49fda75986be7bdc2a59760c2fca15cd9f1f19a01798f5ff729925d935c88
+attrs:
+  origin: ai
