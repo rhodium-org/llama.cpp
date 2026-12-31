@@ -1,6 +1,6 @@
 uid: QST-0006
 type: question
-status: proposed
+status: deleted
 title: Should guided blocks be built into the engine for graphics cards?
 text: Kernels outside the engine suggest 1.4 times faster whole tokens at 120000
   tokens with a quarter read and 1.8 times with an eighth. Not measured inside the
@@ -8,3 +8,9 @@ text: Kernels outside the engine suggest 1.4 times faster whole tokens at 120000
 normative: false
 attrs:
   origin: ai
+deleted:
+  date: '2026-12-31'
+  reason: 'Answered by the owner: yes, see REQ-0022'
+  fingerprint: sha256:efc40b614880665f466e39117bd30f9bb9645ea47bd3b22162f2ff6298468aea
+  from: proposed
+  outright: true

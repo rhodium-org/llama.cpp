@@ -2,10 +2,10 @@ uid: REQ-0021
 type: requirement
 status: proposed
 title: Help several chats at once
-text: Guided blocks keep a memory for each chat, found again by its keys. Chats that
-  take turns and chats computed in one step are each read in part; only the first
-  token of a new, cut or forgotten chat is read in full. At least 16 chats are remembered,
-  and forgetting one costs reading, never a wrong result.
+text: Guided blocks keep a memory for each chat. Chats that take turns and chats
+  computed in one step are each read in part; only the first token of a new, cut
+  or forgotten chat is read in full. At least 16 chats are remembered, and forgetting
+  one costs reading, never a wrong result.
 rationale: Asked for by the owner. Before, one memory per layer was overwritten by
   every other chat, and steps with several chats fell back to exact shared reads,
   which is how a busy server works.

@@ -1,0 +1,15 @@
+uid: TEST-0023
+type: test
+status: proposed
+title: Whole tokens on the card
+text: The time per token of the 1.5B model at 6000, 30000, 60000 and 120000 tokens
+  on an RTX 2060, normal attention and blocks of a quarter and an eighth, in turns,
+  and complete replies of the long chats with both.
+normative: false
+links:
+- target: REQ-0022
+  type: verifies
+  stamp: sha256:7d10890c9fcbc80085212edf5c5732209a4c55fc8165f49b155166ba2e07a284
+attrs:
+  method: manual
+  origin: ai

@@ -1,0 +1,30 @@
+uid: REQ-0022
+type: requirement
+status: proposed
+title: Guided blocks on NVIDIA cards
+text: With the model on a card, --attn-blocks reads a share of the past through the
+  engine's own CUDA attention kernels, by the same rules as on the CPU, for one chat
+  and for several. Choices and what is remembered cross between card and processor
+  once per token, not once per layer. A share of 1 gives the normal attention, and
+  everything this does not cover keeps the normal path on the card, with one warning.
+rationale: 'Asked for by the owner. Kernels of our own were 1.7 times faster than
+  the engine''s exact attention at 120000 tokens with a quarter read, 3 times with
+  an eighth, but about half as fast per cell as the engine''s. So the engine reads,
+  with the weight of a block added to its mask, and only reports in addition how
+  much attention each block got. Choosing on the card was rejected: it needs a second
+  set of rules, a fixed limit on the number of blocks, and gives other rounding in
+  every run.'
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+- target: REQ-0007
+  type: derives_from
+  stamp: sha256:84e0e1cf0dc22fd7831a693b774feb1217d5ee565a931faa6a250642fcae846f
+- target: RSK-0001
+  type: mitigates
+  stamp: sha256:ab1dee729f94e035a6c2ec65bd334dd48b4c048a5d54c2e0cb96481336c147c9
+attrs:
+  priority: must
+  origin: hybrid

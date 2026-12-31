@@ -3,8 +3,10 @@ type: non_goal
 status: proposed
 title: Sampling single tokens on graphics cards
 text: It still scores everything, and the engine's exact attention was faster on
-  both cards. This does not hold for guided blocks, which skip the scoring and were
-  faster than the engine from 30000 tokens on in kernels of their own.
+  both cards. Guided blocks skip the scoring and are wanted there, see REQ-0022.
 normative: false
+links:
+- target: REQ-0022
+  type: relates
 attrs:
   origin: ai

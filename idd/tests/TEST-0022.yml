@@ -1,0 +1,18 @@
+uid: TEST-0022
+type: test
+status: proposed
+title: What the card does not cover keeps the normal path
+text: 'tests/test-attn-blocks-cuda.cpp: sliding windows, biases and other number
+  formats give the logits of the normal attention, all attention stays on the card,
+  and the statistics name the device that read.'
+normative: false
+links:
+- target: REQ-0022
+  type: verifies
+  stamp: sha256:7d10890c9fcbc80085212edf5c5732209a4c55fc8165f49b155166ba2e07a284
+- target: REQ-0003
+  type: verifies
+  stamp: sha256:ca01944a624736ae655a4e1ac42dc0e602b9e720a70264533855a0c9b7fa7451
+attrs:
+  method: automated
+  origin: ai
