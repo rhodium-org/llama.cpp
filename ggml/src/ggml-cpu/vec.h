@@ -615,6 +615,62 @@ inline static void ggml_vec_mad_f16(const int n, ggml_fp16_t * GGML_RESTRICT y, 
     }
 }
 
+// One F16 row x shared by the heads of a GQA group in flash attention. Each result is bit-identical to the single-row
+// function: the same vector ops in the same order per head, the shared row is converted once instead of once per head.
+#if defined(__AVX__) && defined(__F16C__) && !defined(__AVX512F__)
+#define GGML_VEC_F16_MULTI 1
+#endif
+
+// s[k] = dot(x, y[k]), as ggml_vec_dot_f16_f32(n, &s[k], 0, x, 0, y[k], 0, 1)
+inline static void ggml_vec_dot_f16_f32_multi(const int n, const int nk, float * GGML_RESTRICT s, const ggml_fp16_t * GGML_RESTRICT x, const float * const * GGML_RESTRICT y) {
+    int k0 = 0;
+#if defined(GGML_VEC_F16_MULTI)
+    // two rows at a time keep the accumulators in registers, rows that do not fill a step go the slow way
+    for (; n % 32 == 0 && k0 + 2 <= nk; k0 += 2) {
+        const float * y0 = y[k0 + 0];
+        const float * y1 = y[k0 + 1];
+        __m256 a[4] = { _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps() };
+        __m256 b[4] = { _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps() };
+        for (int i = 0; i < n; i += 32) {
+            for (int j = 0; j < 4; ++j) {
+                const __m256 ax = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(x + i + 8*j)));
+                a[j] = GGML_F32x8_FMA(a[j], ax, _mm256_loadu_ps(y0 + i + 8*j));
+                b[j] = GGML_F32x8_FMA(b[j], ax, _mm256_loadu_ps(y1 + i + 8*j));
+            }
+        }
+        for (int k = 0; k < 2; ++k) {
+            const __m256 * c = k == 0 ? a : b;
+            const __m256 acc = _mm256_add_ps(_mm256_add_ps(c[0], c[1]), _mm256_add_ps(c[2], c[3]));
+            __m128 r = _mm_add_ps(_mm256_castps256_ps128(acc), _mm256_extractf128_ps(acc, 1));
+            r = _mm_add_ps(r, _mm_movehl_ps(r, r));
+            r = _mm_add_ss(r, _mm_movehdup_ps(r));
+            s[k0 + k] = _mm_cvtss_f32(r);
+        }
+    }
+#endif
+    for (; k0 < nk; ++k0) {
+        ggml_vec_dot_f16_f32(n, &s[k0], 0, x, 0, y[k0], 0, 1);
+    }
+}
+
+// y[k] += x*v[k], as ggml_vec_mad_f16_f32(n, y[k], x, v[k])
+inline static void ggml_vec_mad_f16_f32_multi(const int n, const int nk, float * const * GGML_RESTRICT y, const ggml_fp16_t * GGML_RESTRICT x, const float * GGML_RESTRICT v) {
+#if defined(GGML_VEC_F16_MULTI)
+    if (n % 8 == 0) {
+        for (int i = 0; i < n; i += 8) {
+            const __m256 ax = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(x + i)));
+            for (int k = 0; k < nk; ++k) {
+                _mm256_storeu_ps(y[k] + i, GGML_F32x8_FMA(_mm256_loadu_ps(y[k] + i), ax, _mm256_set1_ps(v[k])));
+            }
+        }
+        return;
+    }
+#endif
+    for (int k = 0; k < nk; ++k) {
+        ggml_vec_mad_f16_f32(n, y[k], x, v[k]);
+    }
+}
+
 // xs and vs are byte strides of x and v
 inline static void ggml_vec_mad_f32_unroll(const int n, const int xs, const int vs, float * GGML_RESTRICT y, const float * GGML_RESTRICT xv, const float * GGML_RESTRICT vv) {
 
