@@ -120,12 +120,13 @@ int main(int argc, char ** argv) {
     llama_log_set([](ggml_log_level level, const char * s, void *) { if (level == GGML_LOG_LEVEL_ERROR) { fputs(s, stderr); } }, nullptr);
     const bool card = llama_supports_gpu_offload();
     for (int i = 1; i < argc; ++i) {
-        for (int ngl : card ? std::vector<int>{ 0, 999 } : std::vector<int>{ 0 }) {
+        // tl: verifies llama-fork/REQ-0024, llama-fork/TEST-0025
+        for (int ngl : card ? std::vector<int>{ 0, 2, 999 } : std::vector<int>{ 0 }) { // 2: the last layer and the output on the card
             auto mp = llama_model_default_params();
             mp.n_gpu_layers = ngl;
             llama_model * m = llama_model_load_from_file(argv[i], mp);
-            assert(m);
-            printf("%s%s\n", argv[i], ngl ? ", on the card" : "");
+            assert(m && llama_model_n_layer(m) > 1);
+            printf("%s%s\n", argv[i], ngl == 2 ? ", one layer on the card" : ngl ? ", on the card" : "");
             test_model(m);
             llama_model_free(m);
         }

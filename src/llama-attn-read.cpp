@@ -5,11 +5,25 @@
 #include "llama-kv-cache.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 static constexpr int64_t FIRST = llama_attn_read::FIRST, NEWEST = llama_attn_read::NEWEST, W = llama_attn_read::W;
 static constexpr int64_t PAD = 256; // the kernels want lists of whole 256 rows
+
+// what was read with lists, printed at exit with LLAMA_ATTN_READ_STATS
+// tl: implements llama-fork/REQ-0020
+static struct attn_read_stats {
+    std::atomic<int64_t> n_list{0}, n_batch{0}, n_seen{0}, n_all{0};
+    const bool on = std::getenv("LLAMA_ATTN_READ_STATS") != nullptr;
+    ~attn_read_stats() {
+        if (!on || n_batch == 0) { return; }
+        fprintf(stderr, "ATTN_READ %lld of %lld batches with lists, %.4f of the cells of these\n", (long long) n_list, (long long) n_batch, n_all > 0 ? (double) n_seen/n_all : 1.0);
+    }
+} stats;
 
 // tl: implements llama-fork/REQ-0023
 int64_t llama_attn_read::n_list(int64_t n_cells, int64_t n_tokens, int64_t n_outputs) const {
@@ -68,17 +82,21 @@ std::unique_ptr<llm_graph_input_attn_read> llm_graph_input_attn_read::make(const
 }
 
 void llm_graph_input_attn_read::set_input(const llama_ubatch * ubatch) {
+    stats.n_batch++;
     if (!is_active() || !rows->buffer || !mask->buffer) { return; }
     GGML_ASSERT(ggml_backend_buffer_is_host(rows->buffer) && ggml_backend_buffer_is_host(mask->buffer));
     std::vector<int32_t> all, cells;
     std::vector<float> lw;
     GGML_ASSERT(kv->get_chat_rows(all));
     const int64_t n_cells = all.size();
+    stats.n_list++;
     const ggml_fp16_t hidden = ggml_fp32_to_fp16(-INFINITY);
     std::vector<ggml_fp16_t> line(n_list);
     for (int64_t il = 0; il < rows->ne[1]; ++il) {
         read.choose(n_cells, n_tokens, (uint32_t) ubatch->pos[0]*0x9E3779B1u + (uint32_t) il*0x85EBCA6Bu, cells, lw);
         GGML_ASSERT((int64_t) cells.size() <= n_list);
+        stats.n_seen += cells.size();
+        stats.n_all  += n_cells;
         int32_t * r = (int32_t *) rows->data + il*n_list;
         for (int64_t i = 0; i < n_list; ++i) { r[i] = i < (int64_t) cells.size() ? all[cells[i]] : -1; }
         std::fill(line.begin(), line.end(), hidden);

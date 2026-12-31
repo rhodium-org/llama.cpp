@@ -1,0 +1,20 @@
+uid: REQ-0024
+type: requirement
+status: proposed
+title: Models split between card and processor
+text: When some layers of a model, or only its feed-forward weights, stay with the
+  processor, guided blocks and reading with far tokens work on every layer, each
+  where its keys and values are. With a share of 1 the output is the normal one.
+rationale: 'Large models on small cards run this way, and nothing had tested it:
+  every test had the whole model on one side.'
+normative: true
+links:
+- target: REQ-0022
+  type: derives_from
+  stamp: sha256:7d10890c9fcbc80085212edf5c5732209a4c55fc8165f49b155166ba2e07a284
+- target: REQ-0023
+  type: derives_from
+  stamp: sha256:3e02ff397cf6d1c3dea1477c54fe050fdf5d06510632a17842d7e4b9b6c238d1
+attrs:
+  origin: ai
+  priority: must

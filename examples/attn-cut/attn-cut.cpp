@@ -10,6 +10,10 @@
 // env READ_NGL=n: read the conversations with n layers on a graphics card; the replies are still written on the CPU
 // env NGL=n: everything with n layers on a graphics card
 // env READ_FAR=n: read the conversations with only n tokens from in between, see --read-far; the replies look at everything
+// env FFN_CPU=n: with NGL, the feed-forward weights of the first n layers and the output weights stay with the processor. Makes room on the
+// card for the keys and values of a long text, and the attention is computed there all the same
+// env ASK=1: conversations in a row that begin with the same text are questions about it. The text is read once, then every configuration
+// reads the question in one batch, which looks at everything, and answers
 // Output lines: config, conversation, median ms, tokens chosen as the first config at each place, tokens of the free reply
 
 #include "llama.h"
@@ -40,6 +44,15 @@ int main(int argc, char ** argv) {
     auto mp = llama_model_default_params();
     const int ngl = env("NGL", 0);
     mp.n_gpu_layers = ngl;
+    std::vector<std::string> names; // of the weights for the processor
+    std::vector<llama_model_tensor_buft_override> there;
+    if (ngl > 0 && env("FFN_CPU", 0) > 0) {
+        names.push_back("^output\\.weight$");
+        for (int il = 0; il < env("FFN_CPU", 0); ++il) { names.push_back("^blk\\." + std::to_string(il) + "\\.ffn_(gate|down|up)\\.weight$"); }
+        for (const auto & n : names) { there.push_back({ n.c_str(), ggml_backend_cpu_buffer_type() }); }
+        there.push_back({ nullptr, nullptr });
+        mp.tensor_buft_overrides = there.data();
+    }
     llama_model * model = llama_model_load_from_file(argv[1], mp);
     if (!model) { return 1; }
     const llama_vocab * vocab = llama_model_get_vocab(model);
@@ -69,6 +82,20 @@ int main(int argc, char ** argv) {
         conv.push_back(t);
         id.push_back(i_line);
     }
+
+    // tokens to read before the configurations take over: all but the last, so that the first reply token is chosen by each configuration,
+    // or what the questions about one text have in common
+    const bool ask = env("ASK", 0) > 0;
+    std::vector<int> n_read(conv.size()), text(conv.size()); // text: the first conversation about it
+    for (size_t n = 0; n < conv.size(); ++n) { n_read[n] = conv[n].size() - 1; text[n] = n; }
+    for (size_t n = 1; ask && n < conv.size(); ++n) {
+        const auto & a = conv[n - 1], & c = conv[n];
+        const int same = std::mismatch(a.begin(), a.begin() + std::min(a.size(), c.size()), c.begin()).first - a.begin();
+        if (same < 1024) { continue; }
+        text[n] = text[n - 1];
+        n_read[n] = std::min(n_read[n - 1], same);
+    }
+    for (size_t n = conv.size(); ask && n-- > 1; ) { if (text[n] == text[n - 1]) { n_read[n - 1] = n_read[n]; } }
 
     // one context at a time, a card may not have room for more
     auto make = [&](const std::string & c) {
@@ -126,24 +153,24 @@ int main(int argc, char ** argv) {
         return (llama_token) (std::max_element(l, l + n_vocab) - l);
     };
 
+    std::vector<uint8_t> state;
     for (size_t n = 0; n < conv.size(); ++n) {
         const auto & prompt = conv[n];
-        const int n_p = prompt.size();
-        std::vector<uint8_t> state;
-        const std::string path = state_file ? state_file + std::string(".") + std::to_string(id[n]) + "." + kv : "";
-        if (state_file) {
+        const int n_p = prompt.size(), n_r = n_read[n];
+        const std::string path = state_file ? state_file + std::string(".") + std::to_string(id[text[n]]) + "." + kv : "";
+        if (text[n] == (int) n) { state = {}; }
+        if (state.empty() && state_file) {
             std::ifstream in(path, std::ios::binary);
             state.assign(std::istreambuf_iterator<char>(in), {});
         }
         if (state.empty()) {
             llama_context * read_ctx = make_reader();
-            // all but the last token are read here, so that the first reply token is chosen by each configuration
             const auto t0 = std::chrono::steady_clock::now();
-            for (int i = 0; i < n_p - 1; i += 512) { decode(read_ctx, prompt.data(), i, std::min(n_p - 1, i + 512), 0, i + 512 >= n_p - 1); }
+            for (int i = 0; i < n_r; i += 512) { decode(read_ctx, prompt.data(), i, std::min(n_r, i + 512), 0, !ask && i + 512 >= n_r); }
             state.resize(llama_state_seq_get_size(read_ctx, 0));
             llama_state_seq_get_data(read_ctx, state.data(), state.size(), 0);
             llama_free(read_ctx);
-            fprintf(stderr, "read %d tokens in %.1f s\n", n_p - 1, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+            fprintf(stderr, "read %d tokens in %.1f s\n", n_r, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
             if (state_file && !std::ofstream(path, std::ios::binary).write((const char *) state.data(), state.size())) { fprintf(stderr, "cannot write %s\n", path.c_str()); return 1; }
         }
         // the whole state once or several times, returns the position of the next token
@@ -151,19 +178,24 @@ int main(int argc, char ** argv) {
             llama_memory_t mem = llama_get_memory(c);
             llama_memory_clear(mem, true);
             if (read) {
-                if (repeat != 1) { fprintf(stderr, "noflash does not go with REPEAT\n"); exit(1); }
+                if (repeat != 1 || ask) { fprintf(stderr, "noflash does not go with REPEAT or ASK\n"); exit(1); }
                 for (int i = 0; i < n_p - 1; i += 512) { decode(c, prompt.data(), i, std::min(n_p - 1, i + 512), 0, i + 512 >= n_p - 1); }
                 return n_p - 1;
             }
             for (int i = 0; i < repeat; ++i) {
                 if (llama_state_seq_set_data(c, state.data(), state.size(), i) == 0) { fprintf(stderr, "state not restored\n"); exit(1); }
                 if (i > 0) {
-                    llama_memory_seq_add(mem, i, -1, -1, i*(n_p - 1));
+                    llama_memory_seq_add(mem, i, -1, -1, i*n_r);
                     llama_memory_seq_cp(mem, i, 0, -1, -1);
                     llama_memory_seq_rm(mem, i, -1, -1);
                 }
             }
-            return repeat*(n_p - 1);
+            // the question
+            if (n_r < n_p - 1) {
+                if (repeat != 1 || n_p - 1 - n_r > 512) { fprintf(stderr, "a question has at most 512 tokens and does not go with REPEAT\n"); exit(1); }
+                decode(c, prompt.data(), n_r, n_p - 1);
+            }
+            return repeat*n_r + n_p - 1 - n_r;
         };
 
         std::vector<llama_token> ref;

@@ -382,6 +382,27 @@ int main(int argc, char ** argv) {
             assert(seen.n_ops == 0 && seen.n_attn > 0 && seen.n_host == 0 && n_warned == 1 && a == ref);
         }
         llama_model_free(model);
+        // the last layer and the output on the card, the others with the processor
+        // tl: verifies llama-fork/REQ-0024, llama-fork/TEST-0025
+        if (!window && n_layer > 1) {
+            mp.n_gpu_layers = 2;
+            model = llama_model_load_from_file(argv[i], mp);
+            assert(model);
+            for (ggml_type type : { GGML_TYPE_F16, GGML_TYPE_Q8_0 }) {
+                n_warned = 0;
+                const auto ref = run(model, -1.0f, true, type, type, ONE);
+                const int n_attn = seen.n_attn, n_host = seen.n_host;
+                assert(n_attn == 20*n_layer && n_host == 20*(n_layer - 1));
+                const auto a = run(model, 1.0f, true, type, type, ONE);
+                assert(seen.n_ops == 20*n_layer && seen.n_host == 0 && n_warned == 0); // every layer through the blocks, none by the normal attention
+                const auto b = run(model, 0.5f, true, type, type, ONE), c = run(model, 0.5f, true, type, type, ONE, false), d = run(model, 0.5f, true, type, type, ONE, false);
+                printf("  %-4s one of %d layers on the card: difference %.1e, with half read %.1e\n", ggml_type_name(type), n_layer, nmse(a, ref), nmse(b, ref));
+                assert(nmse(a, ref) < 1e-6);
+                assert(nmse(b, ref) > 1e-9 && nmse(b, ref) < 0.1);
+                assert(c == d);
+            }
+            llama_model_free(model);
+        }
     }
     llama_backend_free();
     printf("OK\n");

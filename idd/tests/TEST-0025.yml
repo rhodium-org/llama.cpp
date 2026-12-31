@@ -1,0 +1,15 @@
+uid: TEST-0025
+type: test
+status: proposed
+title: Half the layers on the card
+text: 'test-attn-blocks-cuda and test-attn-read with half of the layers on the card:
+  the layers of both sides read blocks, a share of 1 differs from the normal attention
+  by rounding only, half differs and repeats to the bit, and lists for reading stay
+  short on both sides.'
+normative: false
+links:
+- target: REQ-0024
+  type: verifies
+  stamp: sha256:af031d72c2ef60e32dc0ed4e0888ee9843aa0997ab81e831e9832c61d0c7ca3a
+attrs:
+  origin: ai
