@@ -1,0 +1,15 @@
+uid: TEST-0028
+type: test
+status: proposed
+title: A rare word leads back to its block
+text: 'test-attn-read: among 40000 common words, two rare ones that come up again
+  in the batch bring back the blocks they were in; these blocks are read once, count
+  once and are not drawn again; the list keeps its length; two runs through a whole
+  model are the same.'
+normative: false
+links:
+- target: REQ-0027
+  type: verifies
+  stamp: sha256:a80cef2b757abbd21aa7472ea659b30d93ff87faf8dfabd8f7718b2e74fdbe0f
+attrs:
+  origin: ai

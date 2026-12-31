@@ -2,6 +2,7 @@
 
 #include "llama-graph.h"
 
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -23,11 +24,20 @@ struct llama_attn_read {
     // these layers look at everything, first to last. For experiments, see LLAMA_ATTN_READ_FULL
     int32_t full_first = 0, full_last = -1;
     bool is_full(int il) const { return il >= full_first && il <= full_last; }
+    // share of the far tokens chosen by words: blocks that hold the rarest words of the batch, so that a name which comes up again leads back
+    // to where it was mentioned. They count once and are the same in every layer. For experiments, see LLAMA_ATTN_READ_WORDS
+    float words = 0.0f;
+    // tokens: of the chat by position; finds at most n of the far blocks, in order
+    static void find(const std::vector<llama_token> & tokens, int64_t n_cells, int64_t n_tokens, int64_t n, std::vector<int32_t> & blocks);
+    // keeps the tokens of the batch for that
+    void remember(const llama_ubatch & ubatch) const;
+    mutable std::map<llama_seq_id, std::vector<llama_token>> texts; // [chat][position], negative = not known
 
     // length of the lists for a batch, 0 = the normal attention is wanted
     int64_t n_list(int64_t n_cells, int64_t n_tokens, int64_t n_outputs) const;
     // indices into the n_cells cells of the chat in the order of their positions, -1 = padding, and what to add to the scores
-    void choose(int64_t n_cells, int64_t n_tokens, uint32_t seed, std::vector<int32_t> & cells, std::vector<float> & log_weights) const;
+    // certain: far blocks that are read in any case, in order
+    void choose(int64_t n_cells, int64_t n_tokens, uint32_t seed, std::vector<int32_t> & cells, std::vector<float> & log_weights, const std::vector<int32_t> & certain = {}) const;
 };
 
 class llm_graph_input_attn_read : public llm_graph_input_i {

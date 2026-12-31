@@ -1,0 +1,22 @@
+uid: REQ-0027
+type: requirement
+status: proposed
+title: Lead a reader back to where its words were mentioned before, for experiments
+text: While a long prompt is read, an environment variable gives the share of the
+  far tokens that is chosen by words. The blocks that hold the rarest words of the
+  batch are read for certain and count once, the same ones in every layer. The rest
+  is drawn at random from the others. Off by default.
+rationale: Facts that need two mentions of a name to be connected were lost with
+  1024 and with 4096 random far tokens, a little at 60000 tokens and badly at 120000.
+  On recorded attention the rare words of a batch lead to three times as many of
+  the strongly attended keys as random blocks. An index of words needs nothing from
+  the kernels. It is also the smallest form of the owner's idea to link a stream
+  of tokens into a graph while it is read (evidence QST-0001).
+normative: true
+links:
+- target: REQ-0023
+  type: derives_from
+  stamp: sha256:3e02ff397cf6d1c3dea1477c54fe050fdf5d06510632a17842d7e4b9b6c238d1
+attrs:
+  priority: should
+  origin: hybrid

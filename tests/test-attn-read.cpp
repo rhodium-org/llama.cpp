@@ -5,6 +5,7 @@
 #include "llama.h"
 
 #undef NDEBUG
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -57,6 +58,24 @@ static void test_lists() {
     }
     assert(n_limited > 0);
     printf("120000 cells: a limit of 16 holds back %.0f of 1024 far cells\n", n_limited/200.0);
+    // tl: verifies llama-fork/REQ-0027, llama-fork/TEST-0028
+    std::vector<llama_token> text(40000);
+    for (size_t i = 0; i < text.size(); ++i) { text[i] = (i*7919 + i/97)%100; }
+    text[3000] = text[39900] = 5000; // two rare words that come up again in the last batch
+    text[20000] = text[39990] = 5001;
+    std::vector<int32_t> found;
+    llama_attn_read::find(text, 40000, B, 8, found);
+    const int32_t b1 = (3000 - F)/W, b2 = (20000 - F)/W;
+    assert(found.size() == 8 && std::is_sorted(found.begin(), found.end()) && std::count(found.begin(), found.end(), b1) == 1 && std::count(found.begin(), found.end(), b2) == 1);
+    for (int s = 0; s < 200; ++s) {
+        r.choose(40000, B, s*7919u + 1, c, lw, found);
+        assert((int64_t) c.size() <= n && c.size() == (size_t) (F + r.far + 40000 - (F + (40000 - B - N - F)/W*W)));
+        for (size_t i = 1; i < c.size(); ++i) { assert(c[i] > c[i - 1]); }
+        for (int32_t b : found) { const auto it = std::find(c.begin(), c.end(), (int32_t) (F + b*W)); assert(it != c.end() && lw[it - c.begin()] == 0.0f && it[W - 1] == F + b*W + W - 1); }
+    }
+    std::fill(text.end() - B, text.end(), 9999); // words that never came up
+    llama_attn_read::find(text, 40000, B, 8, found);
+    assert(found.empty());
     r.far = 0;
     r.choose(10000, B, 1, c, lw);
     assert((int64_t) c.size() < F + N + B + W);
@@ -133,6 +152,13 @@ static void test_model(llama_model * m, ggml_type type) {
     const auto a = all.read(N, N + 200, true), b = far.read(N, N + 200, true);
     assert(far.n_seen >= N + 200);
     printf("difference at the end %.1e\n", nmse(b, a));
+    // tl: verifies llama-fork/REQ-0027, llama-fork/TEST-0028
+    set_env("LLAMA_ATTN_READ_WORDS", "0.5");
+    reader words(m, 1024, type), twice(m, 1024, type);
+    set_env("LLAMA_ATTN_READ_WORDS", "");
+    words.read(0, N, false);
+    twice.read(0, N, false);
+    assert(words.n_seen <= 5632 && words.state() == twice.state() && words.state() != again.state());
     // tl: verifies llama-fork/REQ-0026, llama-fork/TEST-0027
     for (const char * layers : { "0-999", "0-0" }) {
         set_env("LLAMA_ATTN_READ_FULL", layers);
