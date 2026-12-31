@@ -19,10 +19,11 @@ static constexpr int64_t PAD = 256; // the kernels want lists of whole 256 rows
 static struct attn_read_stats {
     std::atomic<int64_t> n_list{0}, n_batch{0}, n_seen{0}, n_all{0};
     std::atomic<float> top{1.0f}; // the most a cell counted
+    std::atomic<int> n_full{0};   // layers that looked at everything all the same
     const bool on = std::getenv("LLAMA_ATTN_READ_STATS") != nullptr;
     ~attn_read_stats() {
         if (!on || n_batch == 0) { return; }
-        fprintf(stderr, "ATTN_READ %lld of %lld batches with lists, %.4f of the cells of these, a cell counted up to %.0f times\n", (long long) n_list, (long long) n_batch, n_all > 0 ? (double) n_seen/n_all : 1.0, top.load());
+        fprintf(stderr, "ATTN_READ %lld of %lld batches with lists, %.4f of the cells of these, a cell counted up to %.0f times, %d layers in full\n", (long long) n_list, (long long) n_batch, n_all > 0 ? (double) n_seen/n_all : 1.0, top.load(), n_full.load());
     }
 } stats;
 
@@ -95,7 +96,9 @@ void llm_graph_input_attn_read::set_input(const llama_ubatch * ubatch) {
     stats.n_list++;
     const ggml_fp16_t hidden = ggml_fp32_to_fp16(-INFINITY);
     std::vector<ggml_fp16_t> line(n_list);
+    int n_full = 0;
     for (int64_t il = 0; il < rows->ne[1]; ++il) {
+        if (read.is_full(il)) { n_full++; continue; }
         read.choose(n_cells, n_tokens, (uint32_t) ubatch->pos[0]*0x9E3779B1u + (uint32_t) il*0x85EBCA6Bu, cells, lw);
         GGML_ASSERT((int64_t) cells.size() <= n_list);
         stats.n_seen += cells.size();
@@ -113,6 +116,7 @@ void llm_graph_input_attn_read::set_input(const llama_ubatch * ubatch) {
             std::fill(m + n_seen, m + n_list, hidden);
         }
     }
+    stats.n_full = n_full;
 }
 
 bool llm_graph_input_attn_read::can_reuse(const llm_graph_params & params) {

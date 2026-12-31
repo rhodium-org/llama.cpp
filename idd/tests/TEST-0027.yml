@@ -1,0 +1,14 @@
+uid: TEST-0027
+type: test
+status: proposed
+title: The named layers read everything, the others do not
+text: 'test-attn-read: with a range that covers all layers the memory is the normal
+  one bit for bit; with one layer named, that layer sees everything and the others
+  their lists.'
+normative: false
+links:
+- target: REQ-0026
+  type: verifies
+  stamp: sha256:df8aa8f241262c976cca94f1d102a05b8255f01f8861e8c2fe8ca2eb2e9bef91
+attrs:
+  origin: ai

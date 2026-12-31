@@ -1,0 +1,14 @@
+uid: TEST-0011
+type: test
+status: proposed
+title: A reply is followed after the reading it came from
+text: 'Two replies of 24 tokens followed after the same reading: 47 of 48 tokens
+  are chosen again, the rest is the rounding of a batch against single tokens. After
+  reading in smaller batches the numbers are the same.'
+normative: false
+links:
+- target: REQ-0011
+  type: verifies
+  stamp: sha256:0c10e79c4a34bac269e0d315b2f4ac1c9959adb7803ec2fd30a5648f87369e5e
+attrs:
+  origin: ai

@@ -1,0 +1,14 @@
+uid: REQ-0010
+type: requirement
+status: proposed
+title: Fit a long text onto a small card
+text: FFN_CPU=n leaves the feed-forward weights of the first n layers and the output
+  weights with the processor. The attention and its memory stay on the card, so what
+  is compared still runs there.
+normative: true
+links:
+- target: REQ-0008
+  type: derives_from
+  stamp: sha256:92d25b2daea80e0b398b9750cde795cf4dda118185cc4dbf771f5f3c0a85678a
+attrs:
+  origin: ai

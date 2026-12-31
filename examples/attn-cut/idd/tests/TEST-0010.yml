@@ -1,0 +1,13 @@
+uid: TEST-0010
+type: test
+status: proposed
+title: A 7B model reads 120000 tokens on a card with 6 GB
+text: 'Qwen2.5-7B-Instruct-1M as Q4_K_M with Q8_0 keys and values, 25 layers named:
+  the statistics name the card as the place where guided blocks were read.'
+normative: false
+links:
+- target: REQ-0010
+  type: verifies
+  stamp: sha256:44297572280bcdb4fa8fad3ea4707bb56f8d961cf6bbcf4aa6c2a829099714b3
+attrs:
+  origin: ai

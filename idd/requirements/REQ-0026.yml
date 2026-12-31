@@ -1,0 +1,18 @@
+uid: REQ-0026
+type: requirement
+status: proposed
+title: Let a range of layers read everything, for experiments
+text: While a long prompt is read with far tokens, an environment variable names
+  a range of layers that keep the normal attention. It exists to find out which layers
+  need the whole past, and is off by default.
+rationale: At 120000 tokens the answers suffered with 1024 and with 4096 far tokens.
+  If only some layers need the far past, they could read it in full and the others
+  not at all, which would cost a fraction of the normal reading.
+normative: true
+links:
+- target: REQ-0023
+  type: derives_from
+  stamp: sha256:3e02ff397cf6d1c3dea1477c54fe050fdf5d06510632a17842d7e4b9b6c238d1
+attrs:
+  priority: could
+  origin: ai

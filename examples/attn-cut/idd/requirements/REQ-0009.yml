@@ -1,0 +1,14 @@
+uid: REQ-0009
+type: requirement
+status: proposed
+title: Ask several questions about one text that is read once
+text: With ASK=1, conversations in a row that begin with the same text are read once
+  up to where they part. Every question gets the same reply as if it had been read
+  alone with the text.
+normative: true
+links:
+- target: REQ-0007
+  type: derives_from
+  stamp: sha256:21406cfb69ea6a43c7674c6ca6abbf95d86016fe9dc18249fb3d5700a8536a6e
+attrs:
+  origin: ai

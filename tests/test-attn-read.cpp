@@ -62,11 +62,19 @@ static void test_lists() {
     assert((int64_t) c.size() < F + N + B + W);
 }
 
+static void set_env(const char * name, const char * value) {
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
 struct reader {
     llama_context * ctx;
-    int n_vocab, n_seen = 0; // longest list of the last batch
+    int n_vocab, n_seen = 0, n_least = 0; // longest and shortest list of the last batch
     static bool watch(ggml_tensor * t, bool ask, void * self) {
-        if (ask && t->op == GGML_OP_FLASH_ATTN_EXT) { ((reader *) self)->n_seen = std::max<int>(((reader *) self)->n_seen, t->src[3]->ne[0]); }
+        if (ask && t->op == GGML_OP_FLASH_ATTN_EXT) { auto * r = (reader *) self; const int n = t->src[3]->ne[0]; r->n_seen = std::max(r->n_seen, n); r->n_least = std::min(r->n_least, n); }
         return !ask;
     }
     reader(llama_model * m, int far, ggml_type type) : n_vocab(llama_vocab_n_tokens(llama_model_get_vocab(m))) {
@@ -84,6 +92,7 @@ struct reader {
         for (int a = from; a < to; a += 256) {
             b.n_tokens = std::min(256, to - a);
             for (int i = 0; i < b.n_tokens; ++i) { const int j = a + i; b.token[i] = (7919*j + 13 + (j >= changed ? 77 : 0))%n_vocab; b.pos[i] = j; b.n_seq_id[i] = 1; b.seq_id[i][0] = 0; b.logits[i] = output && j == to - 1; }
+            n_least = 1 << 30;
             assert(llama_decode(ctx, b) == 0);
         }
         llama_synchronize(ctx);
@@ -124,6 +133,19 @@ static void test_model(llama_model * m, ggml_type type) {
     const auto a = all.read(N, N + 200, true), b = far.read(N, N + 200, true);
     assert(far.n_seen >= N + 200);
     printf("difference at the end %.1e\n", nmse(b, a));
+    // tl: verifies llama-fork/REQ-0026, llama-fork/TEST-0027
+    for (const char * layers : { "0-999", "0-0" }) {
+        set_env("LLAMA_ATTN_READ_FULL", layers);
+        reader some(m, 1024, type), same(m, -1, type);
+        set_env("LLAMA_ATTN_READ_FULL", "");
+        some.read(0, N, false);
+        if (strcmp(layers, "0-999") == 0) {
+            same.read(0, N, false);
+            assert(some.n_least >= N && some.state() == same.state());
+        } else {
+            assert(some.n_seen >= N && some.n_least <= 5632); // one layer sees everything, the others their lists
+        }
+    }
     assert(nmse(b, a) > 0.0 && nmse(b, a) < 0.2);
 }
 

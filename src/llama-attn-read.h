@@ -20,6 +20,9 @@ struct llama_attn_read {
     // the most a drawn cell may count, 0 = no limit. For experiments, see LLAMA_ATTN_READ_LIMIT: in a very long text a block from its oldest
     // part counts hundreds of times, and a single one can drown everything else. A limit leans towards the near past instead
     float limit = 0.0f;
+    // these layers look at everything, first to last. For experiments, see LLAMA_ATTN_READ_FULL
+    int32_t full_first = 0, full_last = -1;
+    bool is_full(int il) const { return il >= full_first && il <= full_last; }
 
     // length of the lists for a batch, 0 = the normal attention is wanted
     int64_t n_list(int64_t n_cells, int64_t n_tokens, int64_t n_outputs) const;
@@ -40,6 +43,8 @@ public:
 
     // false: this batch is read with the normal attention
     bool is_active() const { return n_list > 0; }
+    // tl: implements llama-fork/REQ-0026
+    bool covers(int il) const { return is_active() && !read.is_full(il); }
 
     // nullptr: not wanted, or not for this kind of memory
     static std::unique_ptr<llm_graph_input_attn_read> make(const llm_graph_context & g);

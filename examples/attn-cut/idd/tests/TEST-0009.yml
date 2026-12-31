@@ -1,0 +1,13 @@
+uid: TEST-0009
+type: test
+status: proposed
+title: The same replies when the text is shared
+text: 'Two questions about a text of 3000 tokens, 24 tokens of reply each: the same
+  tokens with ASK=1 as with two separate readings.'
+normative: false
+links:
+- target: REQ-0009
+  type: verifies
+  stamp: sha256:4d865a93a539571163b95ae5678905ea574696264f55d4baa214505606bf695f
+attrs:
+  origin: ai

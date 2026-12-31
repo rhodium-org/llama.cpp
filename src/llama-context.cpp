@@ -449,6 +449,11 @@ llama_context::llama_context(
             attn_read->limit = std::max(0.0f, strtof(LLAMA_ATTN_READ_LIMIT, nullptr));
             LLAMA_LOG_WARN("%s: a cell counts at most %.1f times while a prompt is read (LLAMA_ATTN_READ_LIMIT)\n", __func__, attn_read->limit);
         }
+        // tl: implements llama-fork/REQ-0026
+        const char * LLAMA_ATTN_READ_FULL = getenv("LLAMA_ATTN_READ_FULL"); // FIRST-LAST
+        if (LLAMA_ATTN_READ_FULL && sscanf(LLAMA_ATTN_READ_FULL, "%d-%d", &attn_read->full_first, &attn_read->full_last) == 2) {
+            LLAMA_LOG_WARN("%s: layers %d to %d look at everything while a prompt is read (LLAMA_ATTN_READ_FULL)\n", __func__, attn_read->full_first, attn_read->full_last);
+        }
         cparams.attn_read = attn_read.get();
     }
 

@@ -14,6 +14,9 @@
 // card for the keys and values of a long text, and the attention is computed there all the same
 // env ASK=1: conversations in a row that begin with the same text are questions about it. The text is read once, then every configuration
 // reads the question in one batch, which looks at everything, and answers
+// env FOLLOW=file: the output of an earlier run. Its first configuration's reply to every conversation is read behind the prompt in one batch, which
+// looks at everything: how many of its tokens would be chosen again, and how likely they are. Tells ways of reading apart within seconds.
+// FOLLOW_ONLY=1: nothing else, no replies. Lines: follow, config, conversation, tokens before, same tokens, tokens, mean of -log(probability)
 // Output lines: config, conversation, median ms, tokens chosen as the first config at each place, tokens of the free reply
 
 #include "llama.h"
@@ -22,7 +25,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -96,6 +101,22 @@ int main(int argc, char ** argv) {
         n_read[n] = std::min(n_read[n - 1], same);
     }
     for (size_t n = conv.size(); ask && n-- > 1; ) { if (text[n] == text[n - 1]) { n_read[n - 1] = n_read[n]; } }
+
+    // the replies to follow
+    std::map<int, std::vector<llama_token>> follow;
+    if (const char * file = getenv("FOLLOW")) {
+        std::ifstream in(file);
+        for (std::string l; std::getline(in, l); ) {
+            std::istringstream w(l);
+            std::string config, bar;
+            int i, n_before, same, n;
+            double ms;
+            if (!(w >> config >> i >> n_before >> ms >> same >> n >> bar) || bar != "|" || follow.count(i)) { continue; }
+            for (int x; w >> x; ) { follow[i].push_back(x); }
+        }
+        for (int i : id) { if (!follow.count(i)) { fprintf(stderr, "no reply to conversation %d in %s\n", i, file); return 1; } }
+    }
+    const bool follow_only = env("FOLLOW_ONLY", 0) > 0;
 
     // one context at a time, a card may not have room for more
     auto make = [&](const std::string & c) {
@@ -201,6 +222,26 @@ int main(int argc, char ** argv) {
         std::vector<llama_token> ref;
         for (int c = 0; c < argc - 5; ++c) {
             llama_context * ctx = make(argv[5 + c]);
+            if (!follow.empty()) {
+                const auto & r = follow[id[n]];
+                const int pos = restore(ctx, false), len = std::min<int>(r.size(), 512);
+                b.n_tokens = len;
+                for (int i = 0; i < len; ++i) { b.token[i] = i == 0 ? prompt.back() : r[i - 1]; b.pos[i] = pos + i; b.n_seq_id[i] = 1; b.seq_id[i][0] = 0; b.logits[i] = true; }
+                if (llama_decode(ctx, b) != 0) { fprintf(stderr, "decode failed\n"); return 1; }
+                int same = 0;
+                double nll = 0.0;
+                for (int i = 0; i < len; ++i) {
+                    const float * l = llama_get_logits_ith(ctx, i);
+                    const float top = *std::max_element(l, l + n_vocab);
+                    double sum = 0.0;
+                    for (int j = 0; j < n_vocab; ++j) { sum += std::exp((double) l[j] - top); }
+                    same += l[r[i]] == top;
+                    nll += std::log(sum) - (l[r[i]] - top);
+                }
+                printf("follow %s %d %d %d %d %.4f\n", argv[5 + c], id[n], n_p*repeat, same, len, nll/len);
+                fflush(stdout);
+                if (follow_only) { llama_free(ctx); continue; }
+            }
             std::vector<double> ms;
             int agree = 0;
             std::vector<llama_token> reply;

@@ -3544,7 +3544,7 @@ ggml_tensor * llm_graph_context::build_attn_mha(
                     inp_attn_read = (llm_graph_input_attn_read *) res->add_input(std::move(inp));
                 }
             }
-            if (inp_attn_read && inp_attn_read->is_active()) {
+            if (inp_attn_read && inp_attn_read->covers(il)) {
                 kv_rows = inp_attn_read->get_rows(ctx0, il);
                 kq_mask = inp_attn_read->get_mask(ctx0, il);
             }

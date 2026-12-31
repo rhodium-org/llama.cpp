@@ -1,0 +1,14 @@
+uid: REQ-0011
+type: requirement
+status: proposed
+title: Tell ways of reading apart without writing replies
+text: FOLLOW reads the reply of an earlier run behind the prompt, in one batch that
+  looks at everything, and reports how many of its tokens would be chosen again and
+  how likely they are on average.
+normative: true
+links:
+- target: REQ-0007
+  type: derives_from
+  stamp: sha256:21406cfb69ea6a43c7674c6ca6abbf95d86016fe9dc18249fb3d5700a8536a6e
+attrs:
+  origin: ai
