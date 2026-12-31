@@ -3,7 +3,7 @@
 // Each input line: number of tokens to read, then the token ids. Config: exact, the cut (0.001), the cut with sampling (0.001s)
 // or guided blocks with the share to read (b0.25, b1 = exact), or the exact attention with another number of threads (t3): that
 // changes nothing but the rounding, and still many replies. It is the yardstick for all the others. On a card, where threads do not
-// matter, the yardstick is noflash: the exact attention from separate operations
+// matter, the yardstick is noflash: the exact attention from separate operations. It keeps its values in another order, so it reads the chat itself
 // env STATE=prefix: keep the state of every conversation in a file and use it if it is there, so that a long text is read once
 // env REPEAT=n: put the conversation n times into the memory, one behind the other. For timing lengths that take too long to read;
 // the replies mean nothing then, and neither do lengths beyond what the model was trained for
@@ -141,9 +141,14 @@ int main(int argc, char ** argv) {
             if (state_file && !std::ofstream(path, std::ios::binary).write((const char *) state.data(), state.size())) { fprintf(stderr, "cannot write %s\n", path.c_str()); return 1; }
         }
         // the whole state once or several times, returns the position of the next token
-        auto restore = [&](llama_context * c) {
+        auto restore = [&](llama_context * c, bool read) {
             llama_memory_t mem = llama_get_memory(c);
             llama_memory_clear(mem, true);
+            if (read) {
+                if (repeat != 1) { fprintf(stderr, "noflash does not go with REPEAT\n"); exit(1); }
+                for (int i = 0; i < n_p - 1; i += 512) { decode(c, prompt.data(), i, std::min(n_p - 1, i + 512)); }
+                return n_p - 1;
+            }
             for (int i = 0; i < repeat; ++i) {
                 if (llama_state_seq_set_data(c, state.data(), state.size(), i) == 0) { fprintf(stderr, "state not restored\n"); exit(1); }
                 if (i > 0) {
@@ -164,7 +169,7 @@ int main(int argc, char ** argv) {
             // pass 0: own choices, pass 1: along the first configuration, stopped once both paths are the same
             for (int pass = 0; pass < (c == 0 ? 1 : 2); ++pass) {
                 if (pass == 1 && reply == ref) { agree = ref.size(); break; }
-                const int pos = restore(ctx);
+                const int pos = restore(ctx, std::string(argv[5 + c]) == "noflash");
                 std::vector<llama_token> tok = { prompt.back() };
                 const int n_max = pass == 0 ? n_gen : (int) ref.size();
                 for (int i = 0; i < n_max; ++i) {
