@@ -27,6 +27,15 @@ links:
 - target: RSK-0002
   type: mitigates
   stamp: sha256:f510adf1f60b8f995cfd2dcdb30f1c4dbbddc6f3a42689fffbb22f5eeae204b8
+- target: evidence:FND-0028
+  type: supported_by
+  stamp: sha256:3465abf0a5cf8b52852687e84ff2ac39ba60f64184519e6e87b7fe5921d5afc9
+- target: evidence:FND-0030
+  type: supported_by
+  stamp: sha256:6305a0538ce0cb4d53959d04ca9ea9fd71c02425548ebbe8d7501d8082db0dbc
+- target: evidence:FND-0031
+  type: supported_by
+  stamp: sha256:c3a5dc8abc005b1b9e16d5e487b29632ab1cc69bb52b5498bc70684220955b11
 attrs:
   priority: must
   origin: hybrid

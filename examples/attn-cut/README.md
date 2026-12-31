@@ -1,15 +1,17 @@
 # llama.cpp/examples/attn-cut
 
-Experimental. In a long chat a model spends most of its time looking back at earlier tokens. This branch has three ways to do that
-faster while it writes a reply. Reading a prompt is not changed by any of them.
+Experimental. In a long chat a model spends most of its time looking back at earlier tokens, while it writes a reply and while it reads a
+long prompt. This branch has ways to do both faster.
 
 | Option | What it does | Result | Where |
 |---|---|---|---|
-| (always on) | Query heads that share keys and values read them once instead of once each | exact | CPU |
+| (always on) | Query heads that share keys and values read them once instead of once each, for replies and prompts | exact | CPU |
 | `--attn-blocks SHARE` | Reads only a share of the past, in guided random blocks of 32 tokens | approximate below 1 | CPU, NVIDIA cards |
+| `--read-far N` | Reads a long prompt with a fixed amount of the past for each token | approximate | CPU, cards that take lists of rows |
 | `--attn-cut SHARE` | Scores every key, but reads only the values that matter | approximate | CPU |
 
-**Recommended: `--attn-blocks 0.25`.** The other two are older or simpler steps on the way there.
+**Recommended: `--attn-blocks 0.25`,** and `--read-far 1024` when a long prompt takes too long to read. The cut is an older step on the way
+there.
 
 ## Guided blocks
 
@@ -58,10 +60,6 @@ RTX 2060 with the whole model on the card (Q4_K_M):
 | Q8_0 | 60000 | 22.7-22.9 | 11.3 (2.02x) | 9.0 (2.54x) |
 | Q8_0 | 120000 | 40.3-40.5 | 16.7 (2.42x) | 11.9-12.0 (3.38x) |
 
-Reading a prompt is not faster: on the laptop 30000 tokens take about 20 minutes, calculated from the speed at
-three lengths, 70% of it for attention. Keep what was read with `--prompt-cache` or
-`--slot-save-path`, or read on a card.
-
 ### Replies
 
 26 chats of 2700 to 30000 tokens, complete replies, read by two AI readers who did not know which was which. The yardstick is the exact
@@ -76,6 +74,43 @@ attention with another number of threads, which changes only the rounding and st
 
 So a quarter answers as well as other rounding does. An eighth is enough for questions about single facts, not for questions about a whole
 document.
+
+## Reading long prompts
+
+Normally every token of a prompt looks at every earlier one, so the time to read grows with the square of the length. With `--read-far N` it
+looks at the first 256 tokens, the newest 1024, and N from in between: random blocks of 32, the same number from every doubling of the
+distance, so they get thinner the further back they are. A block counts 1/probability. Every layer draws its own blocks. That is a fixed
+amount per token, so the time to read grows in proportion to the length. The last batch, which holds the end of the prompt and asks for
+output, looks at everything, and so does every token of the reply. Prompts of fewer than about 5000 tokens are read normally.
+
+Laptop, 29982 tokens from beginning to end, once each way:
+
+| | Time |
+|---|---|
+| as the main project does | 21.0 min |
+| shared conversion of keys and values (always on), bit for bit the same | 17.5 min |
+| `--read-far 1024` | 9.3 min |
+| `--read-far 0` | 8.0 min |
+
+With `--read-far 1024` it reads 54 to 56 tokens per second after 7000 tokens and after 30000; without it the speed falls from 44 to 15.
+
+What it costs: 16 chats of 12000 to 30000 tokens were read in different ways and always answered with the normal attention. 8 of them had four
+facts hidden at different depths, 4 asked about everything that was read. Two AI readers, who did not know which was which:
+
+| How the text was read | Facts and points of 64 | Quality 0-2 | Meaning of the normal reply kept |
+|---|---|---|---|
+| everything | 46 | 1.06 | 16 of 16 |
+| everything, other rounding | 49 | 1.25 | 13 |
+| start and newest only (`--read-far 0`) | 47 | 0.97 | 4.5 |
+| `--read-far 1024` | 48 | 1.06 | 9 |
+| `--read-far 4096` | 46 | 1.12 | 10.5 |
+
+No loss of facts was found, but the replies drift from the normal ones more often than rounding alone makes them, and 16 chats are few. What is
+misread stays in the memory for the rest of the chat. To keep what was read, exactly or not, use `--prompt-cache` or `--slot-save-path`.
+
+Close relatives: Star Attention (NVIDIA, 2024), where a token sees its own block and the first one, and butterfly patterns, where the distance
+doubles from stage to stage. On this model a fixed butterfly was hardly better than no far tokens at all; drawing the blocks at random and
+weighting them made the difference.
 
 ## The cut
 
@@ -93,14 +128,15 @@ llama-attn-cut model.gguf tokens.txt f16 100 exact b0.25 b0.125 0.001s t3    # t
 ```
 
 `b` = blocks, a number = cut, `s` = sampled, `t3` = exact with 3 threads, `noflash` = exact without flash attention. Environment: `NGL` puts
-the model on a card, `STATE` keeps what was read, `REPEAT` makes a chat longer for timing; the top of `attn-cut.cpp` explains them.
+the model on a card, `READ_FAR` reads the chat with `--read-far`, `STATE` keeps what was read, `REPEAT` makes a chat longer for timing; the top of `attn-cut.cpp` explains them.
 `LLAMA_ATTN_BLOCKS_STATS=1` prints how much was read, and on which device.
 
 ## Limits
 
 - One small model. Quality was read only up to 30000 tokens, and there on four chats.
-- Single new tokens, F16 and Q8_0 memory; on a card any memory type with a kernel for it, the same for keys and values. Sliding windows are
-  left alone on a card. Everything not covered keeps the normal attention, and the log says so once.
+- Blocks: single new tokens, F16 and Q8_0 memory; on a card any memory type with a kernel for it, the same for keys and values. Sliding
+  windows are left alone on a card. Everything not covered keeps the normal attention, and the log says so once.
+- `--read-far`: one chat per batch, the unified memory (the default of `llama-server`), no sliding windows.
 - On a card with separate memories per chat (not the default), a chat is read in full after a shift until the hole is filled.
 - NVIDIA Turing and newer. Tested on one card, an RTX 2060. Other cards keep the normal attention.
 
