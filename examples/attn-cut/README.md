@@ -30,13 +30,24 @@ trained for 32768, and there the same chat was put into the memory two and four 
 
 Laptop (Intel i5-8265U, 4 threads, 4-bit feed-forward weights, the rest Q8_0):
 
-@@LAPTOP@@
+| Memory | Tokens before | Main project | Shared reads | Blocks, all | Blocks, 25% | Blocks, 12.5% | 0.1% cut, sampled |
+|---|---|---|---|---|---|---|---|
+| F16 | 5126 | 101 | 70 | 65-66 | 54 | 52-60 | 67-68 |
+| F16 | 6833 | 116-117 | 75-76 | 71-73 | 56-57 | 52-54 | 74 |
+| F16 | 29983 | 463-467 | 172-176 | 156 | 76-77 | - | - |
+| F16 | 59966 | 931-938 | 290-296 | 270-281 | 110-111 | - | - |
+| F16 | 119932 | 1865-1869 | 588-637 | 496-498 | 169-171 | - | - |
+| Q8_0 | 5126 | 97-98 | 78 | 67 | 54-56 | 52-61 | 63-64 |
+| Q8_0 | 6833 | 114-115 | 88 | 73-74 | 57 | 53-54 | 69-70 |
+| Q8_0 | 29983 | 355-361 | 224-225 | 151-153 | 78-79 | - | - |
+| Q8_0 | 59966 | 669-686 | 427-440 | 258-265 | 109-111 | - | - |
+| Q8_0 | 119932 | 1302-1374 | 769-782 | 487-498 | 168-185 | - | - |
 
 A token in an empty chat takes about 50 ms, so short chats gain little. `GGML_CPU_FA_GQA=0` switches the shared reads off.
 
 RTX 2060 with the whole model on the card (Q4_K_M):
 
-@@CARD@@
+To follow with the final timings.
 
 ### Replies
 
