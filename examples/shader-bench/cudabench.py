@@ -14,7 +14,7 @@ for l in L:
     B[l] = dict(k=cp.asarray(k.copy()), v=cp.asarray(raw[l]["v"]), q=cp.asarray(raw[l]["q"]), s=cp.zeros(n * H, "f4"), i=cp.zeros(n * H, "u4"), w=cp.zeros(n * H, "f4"), n=cp.zeros(H, "u4"), t=cp.zeros(H, "f4"), a=cp.zeros(H * ch * 128, "f4"), o=cp.zeros((H, 128), "f4"))
 def steps(g, mode, cut, cs=64):
     for l in L:
-        b = B[l]; blk = lambda x, y, t: ((x * t, y), (t, 1))
+        b = B[l]; blk = lambda x, y, t: ((x, y), (t, 1))      # CuPy counts the grid in blocks
         yield "score", K["score_g" if g else "score"], *blk(ch, 2 if g else H, 64), (b["k"], b["q"], b["s"], u(n))
         yield "soft", K["soft"], *blk(H, 1, 256), (b["s"], b["i"], b["w"], b["n"], b["t"], u(n), u(mode), np.float32(cut), u(l))
         if g and mode == 0: yield "accum", K["accum_g"], *blk(-(-n // cs), 2, 32), (b["v"], b["w"], b["a"], u(n), u(cs))
