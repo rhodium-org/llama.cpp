@@ -3205,7 +3205,10 @@ struct ggml_cplan ggml_graph_plan(
                         size_t decode   = sizeof(float)*(n_tasks*(DK + 2*DV + CACHE_LINE_SIZE_F32) + neq2*n_chunks*(2+DV) +
                                                          n_tasks*GGML_FA_GQA_SCRATCH(DK, DV));
 
-                        cur += MAX(prefill, decode);
+                        // Many queries that share K/V, see ggml_compute_forward_flash_attn_ext_tiled_shared
+                        size_t shared   = sizeof(float)*GGML_FA_PACK_SCRATCH(DK, DV)*n_tasks;
+
+                        cur += MAX(MAX(prefill, decode), shared);
                     } break;
                 case GGML_OP_FLASH_ATTN_BACK:
                     {

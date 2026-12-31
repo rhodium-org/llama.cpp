@@ -8,6 +8,11 @@
 
 #define GGML_FA_TILE_Q  64
 #define GGML_FA_TILE_KV 64
+// many queries that share keys and values: tiles of K/V that are converted together, tiles of queries that use them
+#define GGML_FA_PACK_KV 8
+#define GGML_FA_PACK_Q  8
+#define GGML_FA_PACK_SCRATCH(DK, DV) ((GGML_FA_PACK_KV*GGML_FA_TILE_KV + GGML_FA_PACK_Q*GGML_FA_TILE_Q)*((DK) + (DV)) + 2*GGML_FA_PACK_Q*GGML_FA_TILE_Q + \
+    2*GGML_FA_TILE_Q*GGML_FA_TILE_KV + GGML_FA_TILE_KV*(DK) + 64)
 
 #ifdef __cplusplus
 

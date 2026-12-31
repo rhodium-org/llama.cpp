@@ -233,6 +233,23 @@ int main(void) {
             }
         }
     }
+    // a prompt: many queries at once, keys and values converted once for all that share them. Whole and broken tiles, one and several units
+    // tl: verifies llama-fork/REQ-0004, llama-fork/REQ-0002, llama-fork/TEST-0002
+    for (const auto & t : kv_types) {
+        for (const auto & h : heads) {
+            for (int64_t n_q : { 64, 100, 256 }) {
+                for (int64_t n_kv : { 300, 1024 }) {
+                    cases.push_back({ 128, 128, h[0], h[1], n_q, n_kv, 1, t[0], t[1], true, false, 0.0f, 0.0f });
+                }
+                cases.push_back({ 128, 128, h[0], h[1], n_q, 640, 1, t[0], t[1], true, false, 0.0f, 0.0f, true });
+            }
+        }
+        cases.push_back({ 192, 128, 4, 6, 130, 700,  1, t[0], t[1], true,  false, 0.0f, 0.0f });
+        cases.push_back({ 128, 128, 4, 6, 130, 700,  1, t[0], t[1], false, false, 0.0f, 0.0f });
+        cases.push_back({ 128, 128, 2, 4, 130, 700,  2, t[0], t[1], true,  false, 0.0f, 0.0f });
+        cases.push_back({ 128, 128, 4, 6, 130, 700,  1, t[0], t[1], true,  true,  0.0f, 0.0f });
+        cases.push_back({ 128, 128, 4, 6, 130, 700,  1, t[0], t[1], 2,     false, 0.0f, 0.0f });
+    }
     // prefill-sized query block with quantized K/V (row-parallel path, not the tiled one)
     cases.push_back({ 128, 128, 4, 6, 70, 300, 1, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, true, false, 0.0f, 0.0f });
 

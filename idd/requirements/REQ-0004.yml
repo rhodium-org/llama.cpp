@@ -2,8 +2,10 @@ uid: REQ-0004
 type: requirement
 status: proposed
 title: Read keys and values once for the heads that share them
-text: On the CPU, query heads that share keys and values are computed in one pass
-  over them, for one new token and for small batches.
+text: 'Query heads that share keys and values use every key and value once per pass
+  on the CPU: for a single new token they are read once, for the many tokens of a
+  prompt they are converted once for all heads and tokens that a thread works on.
+  The result is bit for bit the one of working head by head.'
 normative: true
 links:
 - target: INT-0001

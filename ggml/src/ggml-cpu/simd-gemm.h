@@ -4,6 +4,8 @@
 
 #include "simd-mappings.h"
 
+#include <type_traits>
+
 // TODO: add support for sizeless vector types
 #if defined(GGML_SIMD) && !defined(__ARM_FEATURE_SVE) && !defined(__riscv_v)
 
@@ -132,7 +134,29 @@ static void simd_gemm(
         C += GEMM_RM * N;
     }
 
-    // Tail rows: one at a time
+    // Tail rows: together where a kernel of 4 or 2 rows fits, a single row waits for its own sums
+    const auto tail = [&](auto rows) {
+        constexpr int RM = decltype(rows)::value;
+        int64_t jj = 0;
+        for (; jj + GEMM_RN * KN <= N; jj += GEMM_RN * KN) {
+            simd_gemm_ukernel<RM, GEMM_RN>(C + jj, A, B + jj, K, N);
+        }
+        for (; jj + KN <= N; jj += KN) {
+            simd_gemm_ukernel<RM, 1>(C + jj, A, B + jj, K, N);
+        }
+        if (jj < N) {
+            simd_gemm_ukernel_tail<RM>(C + jj, A, B + jj, K, N, N - jj);
+        }
+        A += RM * K;
+        C += RM * N;
+        ii += RM;
+    };
+    if constexpr (GEMM_RM > 4) {
+        if (ii + 4 <= M) { tail(std::integral_constant<int, 4>{}); }
+    }
+    if constexpr (GEMM_RM > 2) {
+        if (ii + 2 <= M) { tail(std::integral_constant<int, 2>{}); }
+    }
     for (; ii < M; ii++) {
         int64_t jj = 0;
         for (; jj + GEMM_RN * KN <= N; jj += GEMM_RN * KN) {

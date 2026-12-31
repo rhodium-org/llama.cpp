@@ -9784,6 +9784,143 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
     }
 }
 
+// Many queries at once: as ggml_compute_forward_flash_attn_ext_tiled, and bit for bit the same result, but the keys and values are converted
+// once for up to GGML_FA_PACK_Q tiles of queries, of all query heads that share them. Unit iu of n_unit for one K/V head works on the
+// tiles [iu*GGML_FA_PACK_Q, ...), counted as tile*n_grp + head.
+// tl: implements llama-fork/REQ-0004, llama-fork/REQ-0002
+static void ggml_compute_forward_flash_attn_ext_tiled_shared(
+        const ggml_compute_params * params,
+        ggml_tensor * dst,
+        const int64_t iq3, const int64_t ik2, const int64_t it0, const int64_t it1) {
+    const ggml_tensor * q       = dst->src[0];
+    const ggml_tensor * k       = dst->src[1];
+    const ggml_tensor * v       = dst->src[2];
+    const ggml_tensor * mask    = dst->src[3];
+    const ggml_tensor * kv_rows = dst->src[5];
+
+    static constexpr int64_t QT = GGML_FA_TILE_Q, KT = GGML_FA_TILE_KV, NK = GGML_FA_PACK_KV, NQ = GGML_FA_PACK_Q;
+
+    const int64_t DK = k->ne[0], DV = v->ne[0], n_query = q->ne[1], n_grp = q->ne[2]/k->ne[2];
+    const int64_t n_kv = kv_rows ? kv_rows->ne[0] : k->ne[1];
+    const int64_t ik3 = iq3/(q->ne[3]/k->ne[3]), iv3 = iq3/(q->ne[3]/v->ne[3]), iv2 = ik2*n_grp/(q->ne[2]/v->ne[2]);
+    const float scale = ggml_get_op_params_f32(dst, 0);
+
+    const int32_t * rows = kv_rows ? (const int32_t *) ((const char *) kv_rows->data + iq3*kv_rows->nb[1]) : nullptr;
+    const auto row = [rows](int64_t i) -> int64_t { return rows ? std::max<int32_t>(rows[i], 0) : i; };
+    const auto convert = [](const ggml_tensor * t, const char * from, float * to) {
+        switch (t->type) {
+            case GGML_TYPE_F16: ggml_cpu_fp16_to_fp32((const ggml_fp16_t *) from, to, t->ne[0]); break;
+            case GGML_TYPE_F32: memcpy(to, from, t->ne[0]*sizeof(float)); break;
+            default:            ggml_get_type_traits(t->type)->to_float(from, to, t->ne[0]); break;
+        }
+    };
+
+    float * w = (float *) params->wdata + params->ith*GGML_FA_PACK_SCRATCH(DK, DV);
+    float * K = w; w += NK*KT*DK;   // [tile][DK][KT]
+    float * V = w; w += NK*KT*DV;   // [tile][KT][DV]
+    float * Q = w; w += NQ*QT*DK;   // [query tile][QT][DK]
+    float * O = w; w += NQ*QT*DV;   // [query tile][QT][DV]
+    float * M = w; w += NQ*QT;
+    float * S = w; w += NQ*QT;
+    float * KQ = w; w += QT*KT;
+    float * bias = w; w += QT*KT;   // the mask as F32
+    float * tmp = w;                // [KT][DK]
+
+    GGML_ASSERT(it1 - it0 <= NQ);
+    const auto first = [&](int64_t it) { return it/n_grp*QT; };                              // query
+    const auto count = [&](int64_t it) { return std::min(QT, n_query - first(it)); };
+    const auto head  = [&](int64_t it) { return ik2*n_grp + it%n_grp; };
+    for (int64_t it = it0; it < it1; ++it) {
+        for (int64_t i = 0; i < count(it); ++i) {
+            memcpy(Q + ((it - it0)*QT + i)*DK, (const char *) q->data + (first(it) + i)*q->nb[1] + head(it)*q->nb[2] + iq3*q->nb[3], DK*sizeof(float));
+        }
+        std::fill_n(M + (it - it0)*QT, QT, -INFINITY);
+        std::fill_n(S + (it - it0)*QT, QT, 0.0f);
+        std::fill_n(O + (it - it0)*QT*DV, count(it)*DV, 0.0f);
+    }
+
+    enum { OPEN, HIDDEN, MIXED };
+    for (int64_t ic0 = 0; ic0 < n_kv; ic0 += NK*KT) {
+        const int64_t n_tiles = std::min(NK, (n_kv - ic0 + KT - 1)/KT);
+        bool packed[NK] = {};
+        uint8_t kind[NK] = {};
+        for (int64_t it = it0; it < it1; ++it) {
+            const int64_t n = count(it);
+            const auto mask_row = [&](int64_t i, int64_t ic) {
+                return (const ggml_fp16_t *) ((const char *) mask->data + (first(it) + i)*mask->nb[1] + (iq3%mask->ne[3])*mask->nb[3]) + ic;
+            };
+            if (mask && (it == it0 || first(it) != first(it - 1))) { // the same for all heads
+                const uint16_t hidden = GGML_CPU_FP32_TO_FP16(-INFINITY);
+                for (int64_t b = 0; b < n_tiles; ++b) {
+                    const int64_t nk = std::min(KT, n_kv - ic0 - b*KT);
+                    uint16_t any = 0, other = 0;
+                    for (int64_t i = 0; i < n; ++i) {
+                        const ggml_fp16_t * m = mask_row(i, ic0 + b*KT);
+                        for (int64_t j = 0; j < nk; ++j) { any |= m[j]; other |= m[j] ^ hidden; }
+                    }
+                    kind[b] = any == 0 ? OPEN : other == 0 ? HIDDEN : MIXED;
+                }
+            }
+            for (int64_t b = 0; b < n_tiles; ++b) {
+                if (kind[b] == HIDDEN) { continue; }
+                const int64_t ic = ic0 + b*KT, nk = std::min(KT, n_kv - ic);
+                float * Kb = K + b*KT*DK, * Vb = V + b*KT*DV;
+                if (!packed[b]) {
+                    packed[b] = true;
+                    for (int64_t j = 0; j < nk; ++j) {
+                        convert(k, (const char *) k->data + row(ic + j)*k->nb[1] + ik2*k->nb[2] + ik3*k->nb[3], tmp + j*DK);
+                        convert(v, (const char *) v->data + row(ic + j)*v->nb[1] + iv2*v->nb[2] + iv3*v->nb[3], Vb + j*DV);
+                    }
+                    std::fill_n(tmp + nk*DK, (KT - nk)*DK, 0.0f);
+                    std::fill_n(Vb + nk*DV, (KT - nk)*DV, 0.0f);
+                    for (int64_t d0 = 0; d0 < DK; d0 += 8) { // KT is a multiple of 8
+                        for (int64_t j0 = 0; j0 < KT; j0 += 8) {
+                            for (int64_t d = d0; d < std::min(d0 + 8, DK); ++d) { for (int64_t j = j0; j < j0 + 8; ++j) { Kb[d*KT + j] = tmp[j*DK + d]; } }
+                        }
+                    }
+                }
+                std::fill_n(KQ, n*KT, 0.0f);
+                simd_gemm(KQ, Q + (it - it0)*QT*DK, Kb, n, DK, KT);
+                ggml_vec_scale_f32(n*KT, KQ, scale);
+                if (mask && kind[b] == MIXED) {
+                    for (int64_t i = 0; i < n; ++i) { ggml_cpu_fp16_to_fp32(mask_row(i, ic), bias + i*KT, nk); }
+                    for (int64_t i = 0; i < n; ++i) {
+                        for (int64_t j = 0; j < nk; ++j) { KQ[i*KT + j] = bias[i*KT + j] == -INFINITY ? -INFINITY : KQ[i*KT + j] + bias[i*KT + j]; }
+                    }
+                }
+                if (nk < KT) { for (int64_t i = 0; i < n; ++i) { std::fill_n(KQ + i*KT + nk, KT - nk, -INFINITY); } }
+
+                float * Ot = O + (it - it0)*QT*DV;
+                for (int64_t i = 0; i < n; ++i) {
+                    float * kq = KQ + i*KT, & m = M[(it - it0)*QT + i], & s = S[(it - it0)*QT + i], best;
+                    ggml_vec_max_f32(KT, &best, kq);
+                    if (best == -INFINITY) {
+                        std::fill_n(kq, KT, 0.0f);
+                        continue;
+                    }
+                    if (best > m) {
+                        const float f = expf(m - best);
+                        ggml_vec_scale_f32(DV, Ot + i*DV, f);
+                        s *= f;
+                        m = best;
+                    }
+                    s += ggml_vec_soft_max_f32(KT, kq, kq, m);
+                }
+                simd_gemm(Ot, KQ, Vb, n, KT, DV);
+            }
+        }
+    }
+
+    for (int64_t it = it0; it < it1; ++it) {
+        for (int64_t i = 0; i < count(it); ++i) {
+            const float s = S[(it - it0)*QT + i];
+            float * o = O + ((it - it0)*QT + i)*DV;
+            ggml_vec_scale_f32(DV, o, s == 0.0f ? 0.0f : 1.0f/s);
+            memcpy((char *) dst->data + (iq3*dst->ne[2]*dst->ne[1] + head(it) + (first(it) + i)*dst->ne[1])*dst->nb[1], o, DV*sizeof(float));
+        }
+    }
+}
+
 // Reduction function: combines partial results across KV chunks
 // Partials layout in wdata: [n_q_heads][n_chunks][2 + DV]
 static void ggml_flash_attn_ext_reduce_partials(
@@ -10042,6 +10179,24 @@ static void ggml_compute_forward_flash_attn_ext_f16(
                 for (int64_t iu = ith; iu < nunits; iu = ggml_threadpool_chunk_add(params->threadpool, 1)) {
                     run_unit(iu);
                 }
+            }
+            return;
+        }
+
+        float max_bias = 0.0f, logit_softcap = 0.0f;
+        memcpy(&max_bias,      (float *) dst->op_params + 1, sizeof(float));
+        memcpy(&logit_softcap, (float *) dst->op_params + 2, sizeof(float));
+        const bool share_tiles = max_bias == 0.0f && logit_softcap == 0.0f && !dst->src[4] && !dst->src[6] && (!dst->src[3] || dst->src[3]->ne[2] == 1) &&
+            nek2 == nev2 && neq2/nek2*neq1 > Q_TILE_SZ && ggml_fa_gqa_enabled();
+        if (use_tiled && share_tiles) {
+            // units of tiles of one K/V head, the chunk counter was set to nth above
+            const int64_t n_grp_q  = neq2/nek2;
+            const int64_t n_tiles  = n_grp_q*((neq1 + Q_TILE_SZ - 1)/Q_TILE_SZ);
+            const int64_t n_unit   = (n_tiles + GGML_FA_PACK_Q - 1)/GGML_FA_PACK_Q; // per K/V head
+            const int64_t n_units  = neq3*nek2*n_unit;
+            for (int64_t iu = ith; iu < n_units; iu = ggml_threadpool_chunk_add(params->threadpool, 1)) {
+                const int64_t u = iu%n_unit;
+                ggml_compute_forward_flash_attn_ext_tiled_shared(params, dst, iu/(n_unit*nek2), iu/n_unit%nek2, n_tiles*u/n_unit, n_tiles*(u + 1)/n_unit);
             }
             return;
         }
