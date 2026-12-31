@@ -2,10 +2,11 @@ uid: TEST-0020
 type: test
 status: proposed
 title: The card's reader against plain loops
-text: 'tests/test-attn-blocks-cuda.cpp: chosen blocks with random weights, 1 to 8
-  heads sharing a key head, several chats, F16 and Q8_0. Output and reported attention
-  agree with loops on the CPU, and without the report the output is bit for bit the
-  same. Skipped, and said so, without a CUDA device.'
+text: 'tests/test-attn-blocks-cuda.cpp: chosen blocks with random weights, 1 to 12
+  heads sharing a key head, several chats, with and without lists of rows, F16 and
+  Q8_0, 88 cases. Output and reported attention agree with loops on the CPU, and
+  without the report the output is bit for bit the same. Skipped, and said so, without
+  a CUDA device.'
 normative: false
 links:
 - target: REQ-0022

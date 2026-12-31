@@ -7,14 +7,14 @@
 #include <memory>
 #include <vector>
 
+struct llama_attn_blocks_card;
+
 // Attention for one new token that reads the past in whole blocks of neighbouring cells, once for all query heads that share
 // a key/value head. With share = 1 every block is read and the result is exact. Below that, blocks are drawn at random:
 // for certain if they held at least 5% of a head's attention lately, likely if they held some, with a small chance otherwise. A drawn block counts
 // 1/probability, so that the expected sums stay those of the full attention. The newest cells are always read.
 // Every chat has a memory of its own, found again by its keys, so chats may take turns or be computed together. The first
 // token after anything but the plain continuation of a known chat (a new one, a cut, a shift) is computed from all blocks.
-struct llama_attn_blocks_card;
-
 struct llama_attn_blocks {
     static constexpr int64_t W     = 32;   // cells per block
     static constexpr int64_t N_MIN = 8;    // below this many old blocks everything is read

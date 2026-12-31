@@ -1,0 +1,15 @@
+uid: REQ-0008
+type: requirement
+status: proposed
+title: Read and answer on a card on request, with a yardstick that works there
+text: NGL puts the whole model on a card, one context at a time so that the memory
+  of the card is enough. The number of threads changes nothing there, so noflash
+  gives the rounding yardstick; it reads the chat itself, because it cannot load
+  a state saved by the others.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:0aee3d91df446222df339ceb3956ce32e198f223024453a4ef7bcae8fc8a1ff2
+attrs:
+  origin: ai

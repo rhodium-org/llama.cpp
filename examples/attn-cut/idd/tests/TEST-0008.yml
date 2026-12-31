@@ -1,0 +1,13 @@
+uid: TEST-0008
+type: test
+status: proposed
+title: 26 chats with five configurations on a card
+text: gpu/card_replies.sh in llm-sampling-study runs to the end on a card of 6 GB,
+  and noflash parts from exact in some replies.
+normative: false
+links:
+- target: REQ-0008
+  type: verifies
+  stamp: sha256:92d25b2daea80e0b398b9750cde795cf4dda118185cc4dbf771f5f3c0a85678a
+attrs:
+  origin: ai

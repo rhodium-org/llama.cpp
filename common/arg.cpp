@@ -3147,7 +3147,7 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
     ).set_env("LLAMA_ARG_ATTN_CUT_SAMPLE"));
     add_opt(common_arg(
         {"--attn-blocks"}, "SHARE",
-        "read this share (0..1] of the past tokens in random blocks, guided by where the attention was before, for single new tokens on the CPU; 1 reads everything and is exact, try 0.25 (default: off) [EXPERIMENTAL]",
+        "read this share (0..1] of the past tokens in random blocks, guided by where the attention was before, for single new tokens on the CPU or an NVIDIA card; 1 reads everything and is exact, try 0.25 (default: off) [EXPERIMENTAL]",
         [](common_params & params, const std::string & value) {
             params.attn_blocks = std::stof(value);
             if (!(params.attn_blocks > 0.0f && params.attn_blocks <= 1.0f)) {

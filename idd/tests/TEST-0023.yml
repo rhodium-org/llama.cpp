@@ -2,9 +2,10 @@ uid: TEST-0023
 type: test
 status: proposed
 title: Whole tokens on the card
-text: The time per token of the 1.5B model at 6000, 30000, 60000 and 120000 tokens
-  on an RTX 2060, normal attention and blocks of a quarter and an eighth, in turns,
-  and complete replies of the long chats with both.
+text: 'The time per token of the 1.5B model at 6000, 30000, 60000 and 120000 tokens
+  on an RTX 2060, normal attention and blocks of a quarter and an eighth, the normal
+  attention first and last in every run, and complete replies of the 26 long chats
+  with both: gpu/card_timing.sh and gpu/card_replies.sh in llm-sampling-study.'
 normative: false
 links:
 - target: REQ-0022

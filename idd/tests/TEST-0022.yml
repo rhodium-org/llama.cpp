@@ -2,9 +2,9 @@ uid: TEST-0022
 type: test
 status: proposed
 title: What the card does not cover keeps the normal path
-text: 'tests/test-attn-blocks-cuda.cpp: sliding windows, biases and other number
-  formats give the logits of the normal attention, all attention stays on the card,
-  and the statistics name the device that read.'
+text: 'tests/test-attn-blocks-cuda.cpp: a model with sliding windows, and keys and
+  values of different types, give the logits of the normal attention bit for bit,
+  all attention stays on the card, and the log says so once.'
 normative: false
 links:
 - target: REQ-0022
