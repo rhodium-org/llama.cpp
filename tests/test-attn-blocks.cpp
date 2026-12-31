@@ -32,7 +32,7 @@ struct cache {
 static const float SCALE = 0.5f;
 
 // n visible cells of a cache with n_cells cells
-static std::vector<float> run(const llama_attn_blocks & a, cache & c, std::vector<float> & q, int64_t n, int64_t n_cells, int n_threads, const std::vector<int64_t> & hidden = {}) {
+static std::vector<float> run(const llama_attn_blocks & a, cache & c, std::vector<float> & q, int64_t n, int64_t n_cells, int n_threads, const std::vector<int64_t> & hidden = {}, std::vector<int32_t> rows = {}) {
     std::vector<ggml_fp16_t> m(n_cells, ggml_fp32_to_fp16(0.0f));
     for (int64_t i = n; i < n_cells; ++i) { m[i] = ggml_fp32_to_fp16(-INFINITY); }
     for (int64_t i : hidden) { m[i] = ggml_fp32_to_fp16(-INFINITY); }
@@ -43,7 +43,9 @@ static std::vector<float> run(const llama_attn_blocks & a, cache & c, std::vecto
     ggml_tensor * tm = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, n_cells, 1);
     auto perm = [&](ggml_tensor * t, void * data) { t->data = data; ggml_tensor * p = ggml_permute(ctx, t, 0, 2, 1, 3); p->data = data; return p; };
     tm->data = m.data();
-    ggml_tensor * out = a.build(ctx, perm(tq, q.data()), perm(tk, c.k.data()), perm(tv, c.v.data()), tm, SCALE, 0);
+    ggml_tensor * tr = rows.empty() ? nullptr : ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_cells, 1);
+    if (tr) { rows.resize(n_cells, -1); tr->data = rows.data(); }
+    ggml_tensor * out = a.build(ctx, perm(tq, q.data()), perm(tk, c.k.data()), perm(tv, c.v.data()), tm, tr, SCALE, 0);
     assert(out);
     std::vector<float> parts(ggml_nelements(out->src[0])), res(H*D);
     out->src[0]->data = parts.data();
@@ -119,6 +121,16 @@ int main() {
             }
         }
 
+        // the same through a list of rows: this conversation shares the cache with another one, whose cells lie in between
+        {
+            const int64_t n = 700;
+            std::vector<int32_t> rows(n);
+            std::vector<int64_t> others;
+            for (int64_t i = 0; i < n; ++i) { rows[i] = i + i/50*30; }
+            for (int64_t i = 0, r = 0; i <= rows[n - 1]; ++i) { if (rows[r] == i) { r++; } else { others.push_back(i); } }
+            for (int t : { 1, 4 }) { assert(err(run(full, c, q, n, 1024, t, {}, rows), exact(c, q, rows[n - 1] + 1, others)) < 1e-4); }
+        }
+
         // each head follows a cell that moves on by one per token; a quarter of the cells is enough to stay close,
         // whatever the number of threads, and the first token is exact
         auto follow = [&](cache & c, int64_t t, bool jump) {
@@ -132,7 +144,9 @@ int main() {
         double e_walk = 0.0, e_jump = 0.0;
         for (int64_t t = 0; t < 60; ++t) {
             follow(c, t, false);
-            const auto a = run(some[0], c, q, 1600 + t, 2048, 4), b = run(some[1], c, q, 1600 + t, 2048, 1);
+            std::vector<int32_t> all(1600 + t);
+            for (size_t i = 0; i < all.size(); ++i) { all[i] = i; }
+            const auto a = run(some[0], c, q, 1600 + t, 2048, 4), b = run(some[1], c, q, 1600 + t, 2048, 1, {}, all);
             assert(a == b);
             const double e = err(a, exact(c, q, 1600 + t));
             if (t == 0) { assert(e < 1e-4); }

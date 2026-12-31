@@ -65,6 +65,7 @@ struct view {
     const char * k, * v;
     size_t k_cell, v_cell;    // bytes from one cell to the next
     const ggml_fp16_t * mask; // can be nullptr
+    const int32_t * rows;     // nullptr, or the cache row of every cell, negative = no cell
     int64_t dk, dv, n_vis;
     ggml_type type;
     float scale;
@@ -76,6 +77,9 @@ struct sums { float m, s; float * o; };
 // (maximum used, sum of exp(score - maximum)) of a block, without its sampling weight
 using mass = float[2];
 
+static inline int64_t row(const view & a, int64_t c) { return a.rows ? std::max(a.rows[c], 0) : c; }
+static inline float mask_of(const view & a, int64_t c) { return a.rows && a.rows[c] < 0 ? -INFINITY : a.mask ? ggml_fp16_to_fp32(a.mask[c]) : 0.0f; }
+
 static void part_ref(const view & a, const float * q, int g, const llama_attn_blocks::pick * p, int64_t np, sums * r, mass ** b) {
     const auto to_float = ggml_get_type_traits(a.type)->to_float;
     std::vector<float> x(std::max(a.dk, a.dv));
@@ -83,8 +87,8 @@ static void part_ref(const view & a, const float * q, int g, const llama_attn_bl
     for (int64_t ip = 0; ip < np; ++ip) {
         const int64_t c0 = p[ip].block*W, nc = std::min(W, a.n_vis - c0);
         for (int64_t c = 0; c < nc; ++c) {
-            to_float(a.k + (c0 + c)*a.k_cell, x.data(), a.dk);
-            const float m = a.mask ? ggml_fp16_to_fp32(a.mask[c0 + c]) : 0.0f;
+            to_float(a.k + row(a, c0 + c)*a.k_cell, x.data(), a.dk);
+            const float m = mask_of(a, c0 + c);
             for (int h = 0; h < g; ++h) {
                 float t = 0.0f;
                 for (int64_t i = 0; i < a.dk; ++i) { t += q[h*a.dk + i]*x[i]; }
@@ -106,7 +110,7 @@ static void part_ref(const view & a, const float * q, int g, const llama_attn_bl
             r[h].s += t*p[ip].weight;
         }
         for (int64_t c = 0; c < nc; ++c) {
-            to_float(a.v + (c0 + c)*a.v_cell, x.data(), a.dv);
+            to_float(a.v + row(a, c0 + c)*a.v_cell, x.data(), a.dv);
             for (int h = 0; h < g; ++h) { for (int64_t i = 0; i < a.dv; ++i) { r[h].o[i] += s[h][c]*p[ip].weight*x[i]; } }
         }
     }
@@ -150,8 +154,8 @@ TARGET static void part_avx2(const view & a, const float * q, const llama_attn_b
     alignas(32) float s[G][W], m[W];
     for (int64_t ip = 0; ip < np; ++ip) {
         const int64_t c0 = p[ip].block*W, nc = std::min(W, a.n_vis - c0);
-        const char * k = a.k + c0*a.k_cell;
-        for (int64_t c = 0; c < nc; ++c, k += a.k_cell) {
+        for (int64_t c = 0; c < nc; ++c) {
+            const char * k = a.k + row(a, c0 + c)*a.k_cell;
             __m256 t[G][2];
             for (auto & x : t) { x[0] = x[1] = _mm256_setzero_ps(); }
             for (int64_t j = 0; j < a.dk; j += 16) {
@@ -161,7 +165,7 @@ TARGET static void part_avx2(const view & a, const float * q, const llama_attn_b
                     t[h][1] = _mm256_fmadd_ps(y, _mm256_loadu_ps(q + h*a.dk + j + 8), t[h][1]);
                 }
             }
-            m[c] = a.mask ? _cvtsh_ss(a.mask[c0 + c]) : 0.0f;
+            m[c] = a.rows && a.rows[c0 + c] < 0 ? -INFINITY : a.mask ? _cvtsh_ss(a.mask[c0 + c]) : 0.0f;
             for (int h = 0; h < G; ++h) { s[h][c] = hsum(_mm256_add_ps(t[h][0], t[h][1]))*a.scale + m[c]; }
         }
         const float w = p[ip].weight;
@@ -187,11 +191,12 @@ TARGET static void part_avx2(const view & a, const float * q, const llama_attn_b
             b[h][p[ip].block][1] = sum;
             r[h].s += sum*w;
         }
-        const char * v = a.v + c0*a.v_cell;
         int64_t c = 0;
-        for (; c + 4 <= nc; c += 4, v += 4*a.v_cell) {
+        for (; c + 4 <= nc; c += 4) {
+            const char * v[4];
+            for (int i = 0; i < 4; ++i) { v[i] = a.v + row(a, c0 + c + i)*a.v_cell; }
             for (int64_t j = 0; j < a.dv; j += 8) {
-                const __m256 x0 = R::get(v, j), x1 = R::get(v + a.v_cell, j), x2 = R::get(v + 2*a.v_cell, j), x3 = R::get(v + 3*a.v_cell, j);
+                const __m256 x0 = R::get(v[0], j), x1 = R::get(v[1], j), x2 = R::get(v[2], j), x3 = R::get(v[3], j);
                 for (int h = 0; h < G; ++h) {
                     __m256 y = _mm256_loadu_ps(r[h].o + j);
                     y = _mm256_fmadd_ps(x0, _mm256_broadcast_ss(s[h] + c),     y);
@@ -202,7 +207,8 @@ TARGET static void part_avx2(const view & a, const float * q, const llama_attn_b
                 }
             }
         }
-        for (; c < nc; ++c, v += a.v_cell) {
+        for (; c < nc; ++c) {
+            const char * v = a.v + row(a, c0 + c)*a.v_cell;
             for (int64_t j = 0; j < a.dv; j += 8) {
                 const __m256 x = R::get(v, j);
                 for (int h = 0; h < G; ++h) { _mm256_storeu_ps(r[h].o + j, _mm256_fmadd_ps(x, _mm256_broadcast_ss(s[h] + c), _mm256_loadu_ps(r[h].o + j))); }
@@ -239,36 +245,50 @@ static void part(const view & a, const float * q, int g, const llama_attn_blocks
     part_ref(a, q, g, p, np, r, b);
 }
 
-static uint32_t hash_rows(const ggml_tensor * k, int64_t newest) {
-    uint32_t h = 2166136261u;
-    for (int64_t c : { (int64_t) 0, newest }) {
-        const uint8_t * p = (const uint8_t *) k->data + c*k->nb[1];
-        for (int i = 0; i < 64; ++i) { h = (h ^ p[i])*16777619u; }
-    }
-    return h;
-}
+// the cells this token may look at: the whole cache, or a list of its rows
+struct cells {
+    const ggml_tensor * k;
+    const ggml_fp16_t * mask = nullptr;
+    const int32_t     * rows = nullptr;
+    int64_t n;     // length of the list
+    int64_t n_vis; // up to the last one that is visible
 
-// cells up to the last one that is visible
-static int64_t count_visible(const ggml_tensor * mask, int64_t n) {
-    if (!mask) { return n; }
-    const ggml_fp16_t * m = (const ggml_fp16_t *) mask->data;
-    while (n > 0 && ggml_fp16_to_fp32(m[n - 1]) == -INFINITY) { --n; }
-    return n;
-}
+    // the optional sources are told apart by their type
+    cells(const ggml_tensor * k, const ggml_tensor * a, const ggml_tensor * b) : k(k), n(k->ne[1]) {
+        for (const ggml_tensor * t : { a, b }) {
+            if (t && t->type == GGML_TYPE_F16) { mask = (const ggml_fp16_t *) t->data; }
+            if (t && t->type == GGML_TYPE_I32) { rows = (const int32_t *) t->data; n = t->ne[0]; }
+        }
+        for (n_vis = n; n_vis > 0; --n_vis) {
+            if (!(rows && rows[n_vis - 1] < 0) && !(mask && ggml_fp16_to_fp32(mask[n_vis - 1]) == -INFINITY)) { break; }
+        }
+    }
+
+    // fingerprint of the first key and of key i
+    uint32_t hash(int64_t i) const {
+        uint32_t h = 2166136261u;
+        for (int64_t c : { (int64_t) 0, i }) {
+            const int64_t r = rows ? std::max(rows[c], 0) : c;
+            const uint8_t * p = (const uint8_t *) k->data + r*k->nb[1];
+            for (int j = 0; j < 64; ++j) { h = (h ^ p[j])*16777619u; }
+        }
+        return h;
+    }
+};
 
 // one cell more than the last token saw, and the same keys as far as that can be checked cheaply
-static bool continues(const llama_attn_blocks::layer & l, const ggml_tensor * k, int64_t n_vis) {
-    return l.n_vis > 0 && n_vis == l.n_vis + 1 && l.print == hash_rows(k, l.n_vis - 1);
+static bool continues(const llama_attn_blocks::layer & l, const cells & c) {
+    return l.n_vis > 0 && c.n_vis == l.n_vis + 1 && l.print == c.hash(l.n_vis - 1);
 }
 
 // layout of the partial results: [head][part] m, s, o[dv], then [head][block] mass
-static int64_t n_blocks(const ggml_tensor * k) { return (k->ne[1] + W - 1)/W; }
+static int64_t n_blocks(int64_t n) { return (n + W - 1)/W; }
 
 // which blocks to read, every thread comes to the same answer. Returns false if everything is read
-static bool choose(const llama_attn_blocks::layer & l, const ggml_tensor * q, const ggml_tensor * k, int64_t n_vis, std::vector<std::vector<llama_attn_blocks::pick>> & picks) {
-    const int64_t n_kv_head = k->ne[2], g = q->ne[2]/n_kv_head, n_old = std::max<int64_t>(0, (n_vis - N_NEWEST)/W), n_all = (n_vis + W - 1)/W;
+static bool choose(const llama_attn_blocks::layer & l, const ggml_tensor * q, const cells & c, std::vector<std::vector<llama_attn_blocks::pick>> & picks) {
+    const int64_t n_vis = c.n_vis, n_kv_head = c.k->ne[2], g = q->ne[2]/n_kv_head, n_old = std::max<int64_t>(0, (n_vis - N_NEWEST)/W), n_all = (n_vis + W - 1)/W;
     const double  want = (double) l.self->share*n_vis/W - (double) (n_vis - n_old*W)/W - 1.0; // block 0 and the newest are read anyway
-    const bool    some = l.self->share < 1.0f && continues(l, k, n_vis) && n_old >= 8 && n_old <= l.n_mem;
+    const bool    some = l.self->share < 1.0f && continues(l, c) && n_old >= 8 && n_old <= l.n_mem;
     picks.resize(n_kv_head);
     std::vector<float> u;
     for (int64_t kv = 0; kv < n_kv_head; ++kv) {
@@ -300,11 +320,12 @@ static bool choose(const llama_attn_blocks::layer & l, const ggml_tensor * q, co
 
 static void op_read(ggml_tensor * dst, int ith, int nth, void * userdata) {
     auto & l = *(llama_attn_blocks::layer *) userdata;
-    const ggml_tensor * q = dst->src[0], * k = dst->src[1], * v = dst->src[2], * mask = dst->src[3];
-    const int64_t n_head = q->ne[2], n_kv_head = k->ne[2], g = n_head/n_kv_head, dv = v->ne[0], nb = n_blocks(k), n_vis = count_visible(mask, k->ne[1]);
+    const ggml_tensor * q = dst->src[0], * k = dst->src[1], * v = dst->src[2];
+    const cells c(k, dst->src[3], dst->src[4]);
+    const int64_t n_head = q->ne[2], n_kv_head = k->ne[2], g = n_head/n_kv_head, dv = v->ne[0], nb = n_blocks(c.n), n_vis = c.n_vis;
 
     thread_local std::vector<std::vector<llama_attn_blocks::pick>> picks;
-    const bool some = choose(l, q, k, n_vis, picks);
+    const bool some = choose(l, q, c, picks);
     if (ith == 0) {
         l.picks = picks; // read by the next op
         if (stats.on) {
@@ -320,7 +341,7 @@ static void op_read(ggml_tensor * dst, int ith, int nth, void * userdata) {
             const auto & p = picks[kv];
             const int64_t i0 = p.size()*ip/N_PARTS, i1 = p.size()*(ip + 1)/N_PARTS;
             const view a = { (const char *) k->data + kv*k->nb[2], (const char *) v->data + kv*v->nb[2], k->nb[1], v->nb[1],
-                mask ? (const ggml_fp16_t *) mask->data : nullptr, k->ne[0], dv, n_vis, k->type, l.scale };
+                c.mask, c.rows, k->ne[0], dv, n_vis, k->type, l.scale };
             for (int64_t h0 = 0; h0 < g; h0 += G_MAX) {
                 const int ng = std::min<int64_t>(G_MAX, g - h0);
                 sums   r[G_MAX];
@@ -343,8 +364,9 @@ static void op_read(ggml_tensor * dst, int ith, int nth, void * userdata) {
 static void op_sum(ggml_tensor * dst, int ith, int /*nth*/, void * userdata) {
     if (ith != 0) { return; }
     auto & l = *(llama_attn_blocks::layer *) userdata;
-    const ggml_tensor * p = dst->src[0], * k = dst->src[1], * mask = dst->src[2];
-    const int64_t n_head = dst->ne[1], dv = dst->ne[0], nb = n_blocks(k), n_vis = count_visible(mask, k->ne[1]), g = n_head/k->ne[2];
+    const ggml_tensor * p = dst->src[0], * k = dst->src[1];
+    const cells c(k, dst->src[2], dst->src[3]);
+    const int64_t n_head = dst->ne[1], dv = dst->ne[0], nb = n_blocks(c.n), n_vis = c.n_vis, g = n_head/k->ne[2];
     const float * parts = (const float *) p->data;
     const mass  * masses = (const mass *) (parts + n_head*N_PARTS*(2 + dv));
     if (l.n_mem < nb) { // keeps what was measured
@@ -353,7 +375,7 @@ static void op_sum(ggml_tensor * dst, int ith, int /*nth*/, void * userdata) {
         l.mem.swap(mem);
         l.n_mem = nb;
     }
-    const bool go_on = continues(l, k, n_vis);
+    const bool go_on = continues(l, c);
     for (int64_t h = 0; h < n_head; ++h) {
         const float * a = parts + h*N_PARTS*(2 + dv);
         float * o = (float *) ((char *) dst->data + h*dst->nb[1]);
@@ -376,24 +398,26 @@ static void op_sum(ggml_tensor * dst, int ith, int /*nth*/, void * userdata) {
         }
     }
     l.n_vis = n_vis;
-    l.print = n_vis > 0 ? hash_rows(k, n_vis - 1) : 0;
+    l.print = n_vis > 0 ? c.hash(n_vis - 1) : 0;
 }
 
-ggml_tensor * llama_attn_blocks::build(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask, float scale, int il) const {
+ggml_tensor * llama_attn_blocks::build(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask, ggml_tensor * kv_rows, float scale, int il) const {
     const bool ok = share > 0.0f && q->ne[1] == 1 && q->ne[3] == 1 && k->ne[3] == 1 && v->ne[3] == 1 && q->type == GGML_TYPE_F32 &&
         (k->type == GGML_TYPE_F16 || k->type == GGML_TYPE_Q8_0) && v->type == k->type && k->ne[2] == v->ne[2] && q->ne[2]%k->ne[2] == 0 &&
         k->nb[0] == ggml_type_size(k->type) && v->nb[0] == ggml_type_size(v->type) && k->ne[0]%32 == 0 && v->ne[0]%32 == 0 &&
         q->nb[0] == sizeof(float) && q->nb[2] == q->ne[0]*sizeof(float) &&
-        (mask == nullptr || (mask->type == GGML_TYPE_F16 && mask->ne[2] == 1 && mask->ne[3] == 1));
+        (mask == nullptr || (mask->type == GGML_TYPE_F16 && mask->ne[2] == 1 && mask->ne[3] == 1)) &&
+        (kv_rows == nullptr || (kv_rows->type == GGML_TYPE_I32 && kv_rows->ne[1] == 1));
     if (!ok) {
         return nullptr;
     }
     layer & l = layers[il];
     l.self  = this;
     l.scale = scale;
-    ggml_tensor * read[] = { q, k, v, mask };
-    ggml_tensor * p = ggml_custom_4d(ctx, GGML_TYPE_F32, q->ne[2]*(N_PARTS*(2 + v->ne[0]) + 2*n_blocks(k)), 1, 1, 1, read, mask ? 4 : 3, op_read, GGML_N_TASKS_MAX, &l);
-    ggml_tensor * sum[] = { p, k, mask };
+    const int64_t nb = n_blocks(kv_rows ? kv_rows->ne[0] : k->ne[1]);
+    std::vector<ggml_tensor *> read = { q, k, v }, sum = { nullptr, k };
+    for (ggml_tensor * t : { mask, kv_rows }) { if (t) { read.push_back(t); sum.push_back(t); } }
+    sum[0] = ggml_custom_4d(ctx, GGML_TYPE_F32, q->ne[2]*(N_PARTS*(2 + v->ne[0]) + 2*nb), 1, 1, 1, read.data(), read.size(), op_read, GGML_N_TASKS_MAX, &l);
     // same shape as ggml_flash_attn_ext: [n_v, n_head, 1]
-    return ggml_custom_4d(ctx, GGML_TYPE_F32, v->ne[0], q->ne[2], 1, 1, sum, mask ? 3 : 2, op_sum, 1, &l);
+    return ggml_custom_4d(ctx, GGML_TYPE_F32, v->ne[0], q->ne[2], 1, 1, sum.data(), sum.size(), op_sum, 1, &l);
 }

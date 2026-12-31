@@ -2,6 +2,9 @@
 // configuration continues from the same saved state, so that only generation differs.
 // Each input line: number of tokens to read, then the token ids. Config: exact, the cut (0.001), the cut with sampling (0.001s)
 // or guided blocks with the share to read (b0.25, b1 = exact)
+// env STATE=prefix: keep the state of every conversation in a file and use it if it is there, so that a long text is read once
+// env REPEAT=n: put the conversation n times into the memory, one behind the other. For timing lengths that take too long to read;
+// the replies mean nothing then, and neither do lengths beyond what the model was trained for
 // Output lines: config, conversation, median ms, tokens chosen as the first config at each place, tokens of the free reply
 
 #include "llama.h"
@@ -21,7 +24,8 @@ int main(int argc, char ** argv) {
         return 1;
     }
     auto env = [](const char * name, int def) { const char * v = getenv(name); return v ? atoi(v) : def; };
-    const int n_thr = env("N_THREADS", 4), first = env("FIRST", 0), step = env("STEP", 1);
+    const int n_thr = env("N_THREADS", 4), first = env("FIRST", 0), step = env("STEP", 1), repeat = env("REPEAT", 1);
+    const char * state_file = getenv("STATE");
     const std::string kv = argv[3];
     const ggml_type type = kv == "f16" ? GGML_TYPE_F16 : kv == "q8_0" ? GGML_TYPE_Q8_0 : GGML_TYPE_Q4_0;
     const int n_gen = atoi(argv[4]);
@@ -56,7 +60,9 @@ int main(int argc, char ** argv) {
     for (int i = 5; i < argc; ++i) {
         const std::string c = argv[i];
         auto cp = llama_context_default_params();
-        cp.n_ctx = longest + n_gen + 8;
+        cp.n_ctx = longest*repeat + n_gen + 8;
+        cp.n_seq_max = repeat;
+        cp.kv_unified = true; // the copies become one sequence
         cp.n_batch = cp.n_ubatch = 512;
         cp.n_threads = n_thr;
         cp.n_threads_batch = env("N_THREADS_BATCH", n_thr);
@@ -73,11 +79,11 @@ int main(int argc, char ** argv) {
     }
 
     llama_batch b = llama_batch_init(512, 0, 1);
-    auto decode = [&](llama_context * c, const llama_token * tok, int from, int to) {
+    auto decode = [&](llama_context * c, const llama_token * tok, int from, int to, int pos0 = 0) {
         b.n_tokens = to - from;
         for (int i = from; i < to; ++i) {
             const int k = i - from;
-            b.token[k] = tok[i]; b.pos[k] = i; b.n_seq_id[k] = 1; b.seq_id[k][0] = 0; b.logits[k] = i == to - 1;
+            b.token[k] = tok[i]; b.pos[k] = pos0 + i; b.n_seq_id[k] = 1; b.seq_id[k][0] = 0; b.logits[k] = i == to - 1;
         }
         if (llama_decode(c, b) != 0) { fprintf(stderr, "decode failed\n"); exit(1); }
         llama_synchronize(c);
@@ -88,11 +94,34 @@ int main(int argc, char ** argv) {
     for (size_t n = 0; n < conv.size(); ++n) {
         const auto & prompt = conv[n];
         const int n_p = prompt.size();
-        llama_memory_clear(llama_get_memory(ctx[0]), true);
-        // all but the last token are read here, so that the first reply token is chosen by each configuration
-        for (int i = 0; i < n_p - 1; i += 512) { decode(ctx[0], prompt.data(), i, std::min(n_p - 1, i + 512)); }
-        std::vector<uint8_t> state(llama_state_seq_get_size(ctx[0], 0));
-        llama_state_seq_get_data(ctx[0], state.data(), state.size(), 0);
+        std::vector<uint8_t> state;
+        const std::string path = state_file ? state_file + std::string(".") + std::to_string(id[n]) + "." + kv : "";
+        if (state_file) {
+            std::ifstream in(path, std::ios::binary);
+            state.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        if (state.empty()) {
+            llama_memory_clear(llama_get_memory(ctx[0]), true);
+            // all but the last token are read here, so that the first reply token is chosen by each configuration
+            for (int i = 0; i < n_p - 1; i += 512) { decode(ctx[0], prompt.data(), i, std::min(n_p - 1, i + 512)); }
+            state.resize(llama_state_seq_get_size(ctx[0], 0));
+            llama_state_seq_get_data(ctx[0], state.data(), state.size(), 0);
+            if (state_file && !std::ofstream(path, std::ios::binary).write((const char *) state.data(), state.size())) { fprintf(stderr, "cannot write %s\n", path.c_str()); return 1; }
+        }
+        // the whole state once or several times, returns the position of the next token
+        auto restore = [&](llama_context * c) {
+            llama_memory_t mem = llama_get_memory(c);
+            llama_memory_clear(mem, true);
+            for (int i = 0; i < repeat; ++i) {
+                if (llama_state_seq_set_data(c, state.data(), state.size(), i) == 0) { fprintf(stderr, "state not restored\n"); exit(1); }
+                if (i > 0) {
+                    llama_memory_seq_add(mem, i, -1, -1, i*(n_p - 1));
+                    llama_memory_seq_cp(mem, i, 0, -1, -1);
+                    llama_memory_seq_rm(mem, i, -1, -1);
+                }
+            }
+            return repeat*(n_p - 1);
+        };
 
         std::vector<llama_token> ref;
         for (size_t c = 0; c < ctx.size(); ++c) {
@@ -102,13 +131,12 @@ int main(int argc, char ** argv) {
             // pass 0: own choices, pass 1: along the first configuration, stopped once both paths are the same
             for (int pass = 0; pass < (c == 0 ? 1 : 2); ++pass) {
                 if (pass == 1 && reply == ref) { agree = ref.size(); break; }
-                llama_memory_clear(llama_get_memory(ctx[c]), true);
-                if (llama_state_seq_set_data(ctx[c], state.data(), state.size(), 0) == 0) { fprintf(stderr, "state not restored\n"); return 1; }
-                std::vector<llama_token> tok = prompt;
+                const int pos = restore(ctx[c]);
+                std::vector<llama_token> tok = { prompt.back() };
                 const int n_max = pass == 0 ? n_gen : (int) ref.size();
                 for (int i = 0; i < n_max; ++i) {
                     const auto t0 = std::chrono::steady_clock::now();
-                    const llama_token next = decode(ctx[c], tok.data(), n_p - 1 + i, n_p + i);
+                    const llama_token next = decode(ctx[c], tok.data() + i, 0, 1, pos + i);
                     ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
                     if (pass == 0) { reply.push_back(next); } else { agree += next == ref[i]; }
                     tok.push_back(pass == 0 ? next : ref[i]);
@@ -117,7 +145,7 @@ int main(int argc, char ** argv) {
             }
             if (c == 0) { ref = reply; agree = ref.size(); }
             std::sort(ms.begin(), ms.end());
-            printf("%s %d %d %.2f %d %d |", argv[5 + c], id[n], n_p, ms[ms.size()/2], agree, (int) ref.size());
+            printf("%s %d %d %.2f %d %d |", argv[5 + c], id[n], n_p*repeat, ms[ms.size()/2], agree, (int) ref.size());
             for (auto t : reply) { printf(" %d", t); }
             printf("\n");
             fflush(stdout);

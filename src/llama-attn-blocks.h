@@ -16,8 +16,8 @@ struct llama_attn_blocks {
 
     float share = -1.0f; // of the cells to read, 0..1, negative = off
 
-    // nullptr if this attention is not covered, the arguments are those of ggml_flash_attn_ext
-    ggml_tensor * build(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask, float scale, int il) const;
+    // nullptr if this attention is not covered, the arguments are those of ggml_flash_attn_ext and ggml_flash_attn_ext_rows
+    ggml_tensor * build(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask, ggml_tensor * kv_rows, float scale, int il) const;
 
     struct pick { int32_t block; float weight; };
 
