@@ -19,6 +19,14 @@ struct llama_context;
 // llama_kv_cache
 //
 
+// a chat that asks for one token
+struct llama_kv_chat {
+    llama_seq_id seq_id;
+    llama_pos    pos;     // of the token
+    int64_t      n_cells; // it sees, with its own: the length of its list of rows, or up to its last cell in the cache
+    uint64_t     n_edits; // times that its cells were changed other than by adding tokens
+};
+
 class llama_kv_cache : public llama_memory_i {
 public:
     struct stream_copy_info {
@@ -216,6 +224,9 @@ public:
     // TODO: allow slices with coupled sequences
     static uint32_t get_n_kv_slices(const llama_ubatch & ubatch);
 
+    // see llama_kv_cache_context
+    bool get_chats(const llama_ubatch & ubatch, const slot_info & sinfo, bool use_rows, std::vector<llama_kv_chat> & res) const;
+
     // padded length of the longest cell list of the slices; 0 if kv_rows are not used (multiple streams)
     uint32_t get_n_kv_rows(const llama_ubatch & ubatch) const;
 
@@ -375,6 +386,11 @@ private:
     // maps from a sequence id to a stream id
     std::vector<uint32_t> seq_to_stream;
 
+    // per sequence: how often its cells were changed other than by adding tokens, see llama_kv_chat
+    std::vector<uint64_t> n_edits;
+
+    void edited(llama_seq_id seq_id); // -1 = all
+
     // pending stream copies that will be applied during the next update
     stream_copy_info sc_info;
 
@@ -460,6 +476,9 @@ public:
 
     uint32_t get_n_kv() const;
     uint32_t get_n_kv_rows() const;
+
+    // the chats of the current ubatch in the order of its slices, false if it is anything but one token for each. use_rows: with kv_rows
+    bool get_chats(bool use_rows, std::vector<llama_kv_chat> & res) const;
 
     ggml_type type_k() const;
     ggml_type type_v() const;

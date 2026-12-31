@@ -1,6 +1,7 @@
 #include "llama-context.h"
 
 #include "llama-attn-blocks.h"
+#include "llama-attn-blocks-card.h"
 #include "llama-attn-cut.h"
 
 #include "ggml.h"
@@ -604,6 +605,24 @@ llama_context::llama_context(
             throw std::runtime_error("failed to initialize CPU backend");
         }
         backends.emplace_back(backend_cpu);
+
+        // keys and values on NVIDIA cards, tl: implements llama-fork/REQ-0022
+        if (attn_blocks && attn_blocks->share > 0.0f && cparams.flash_attn && cparams.offload_kqv) {
+            std::vector<ggml_backend_t> cards(hparams.n_layer(), nullptr);
+            std::vector<int64_t> n_head_kv(cards.size());
+            bool any = false;
+            for (size_t il = 0; il < cards.size(); ++il) {
+                ggml_backend_dev_t dev = model.dev_layer(il);
+                if (dev && strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev)), "CUDA") == 0) {
+                    cards[il] = backend_from_dev(dev);
+                    any = any || cards[il];
+                }
+                n_head_kv[il] = hparams.n_head_kv(il);
+            }
+            if (any) {
+                attn_blocks->card = std::make_unique<llama_attn_blocks_card>(*attn_blocks, std::move(cards), std::move(n_head_kv));
+            }
+        }
 
         // create a list of the set_n_threads functions in the backends
         for (auto & backend : backends) {
@@ -2410,6 +2429,14 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
         return nullptr;
     }
 
+    auto * attn_card = attn_blocks ? attn_blocks->card.get() : nullptr;
+    if (attn_card) {
+        if (attn_card->is_pending()) {
+            ggml_backend_sched_synchronize(sched.get());
+        }
+        attn_card->prepare(dynamic_cast<const llama_kv_cache_context *>(mctx), cparams.fused_kv_rows && cparams.kv_unified);
+    }
+
     auto * res = get_gf_res_prev();
     auto * gf  = res->get_gf();
 
@@ -2478,6 +2505,10 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
         LLAMA_LOG_ERROR("%s: failed to compute graph, compute status: %d\n", __func__, status);
         ret = status;
         return nullptr;
+    }
+
+    if (attn_card) {
+        attn_card->fetch();
     }
 
     ret = GGML_STATUS_SUCCESS;

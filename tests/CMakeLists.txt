@@ -240,11 +240,16 @@ if (GGML_CPU AND (NOT WIN32 OR NOT BUILD_SHARED_LIBS))
     set(ATTN_MODEL_DIR "${CMAKE_CURRENT_BINARY_DIR}/test-models-attn")
     file(MAKE_DIRECTORY "${ATTN_MODEL_DIR}")
     llama_test(test-llama-archs NAME test-generate-attn-models LABEL "behavior"
-        ARGS -a "^(llama|qwen3)$" -s 1 -o "${ATTN_MODEL_DIR}")
+        ARGS -a "^(llama|qwen3|gemma3)$" -s 1 -o "${ATTN_MODEL_DIR}")
     set_tests_properties(test-generate-attn-models PROPERTIES FIXTURES_SETUP attn-models)
     llama_test(test-attn-options LABEL "behavior"
         ARGS "${ATTN_MODEL_DIR}/llama-dense.gguf" "${ATTN_MODEL_DIR}/qwen3-dense.gguf")
     set_tests_properties(test-attn-options PROPERTIES FIXTURES_REQUIRED attn-models)
+    # guided blocks on an NVIDIA card, also with a sliding window (gemma3), which they do not cover; says SKIPPED without a card
+    llama_build(test-attn-blocks-cuda.cpp)
+    llama_test(test-attn-blocks-cuda LABEL "behavior backend"
+        ARGS "${ATTN_MODEL_DIR}/llama-dense.gguf" "${ATTN_MODEL_DIR}/qwen3-dense.gguf" "${ATTN_MODEL_DIR}/gemma3-dense.gguf")
+    set_tests_properties(test-attn-blocks-cuda PROPERTIES FIXTURES_REQUIRED attn-models)
     llama_build(test-fp8.cpp)
     set(FP8_MODEL_DIR "${CMAKE_CURRENT_BINARY_DIR}/test-models-fp8")
     file(MAKE_DIRECTORY "${FP8_MODEL_DIR}")

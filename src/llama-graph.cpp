@@ -2,6 +2,7 @@
 
 #include "llama-output-elim.h"
 #include "llama-attn-blocks.h"
+#include "llama-attn-blocks-card.h"
 #include "llama-attn-cut.h"
 #include "llama-ffn-coarse.h"
 #include "llama-impl.h"
@@ -3519,7 +3520,14 @@ ggml_tensor * llm_graph_context::build_attn_mha(
         ggml_tensor * cut = cparams.attn_cut && !bias && !sinks && !v_mla && !v_scale && !hparams.attn_soft_cap && hparams.f_max_alibi_bias == 0.0f ?
             cparams.attn_cut->build(ctx0, q, k, v, kq_mask, kv_rows, kq_scale) : nullptr;
         if (cparams.attn_blocks && !bias && !sinks && !v_mla && !v_scale && !hparams.attn_soft_cap && hparams.f_max_alibi_bias == 0.0f) {
-            cut = cparams.attn_blocks->build(ctx0, q, k, v, kq_mask, kv_rows, kq_scale, il);
+            if (llama_attn_cut::on_host(k) || !cparams.attn_blocks->card) {
+                cut = cparams.attn_blocks->build(ctx0, q, k, v, kq_mask, kv_rows, kq_scale, il);
+            } else {
+                if (!inp_attn_blocks) {
+                    inp_attn_blocks = (llm_graph_input_attn_blocks *) res->add_input(std::make_unique<llm_graph_input_attn_blocks>(*cparams.attn_blocks->card));
+                }
+                cut = inp_attn_blocks->build_attn(ctx0, sched, q, k, v, kq_mask, kv_rows, kq_scale, il);
+            }
         }
         if (cut) {
             // one new token per chat: [n_embd_head, n_head, 1, chats]

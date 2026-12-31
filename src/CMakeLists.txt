@@ -30,6 +30,7 @@ set(LLAMA_CORE_SOURCES
     llama-memory.cpp
     llama-output-elim.cpp
     llama-attn-blocks.cpp
+    llama-attn-blocks-card.cpp
     llama-attn-cut.cpp
     llama-ffn-coarse.cpp
     llama-moe-cache.cpp

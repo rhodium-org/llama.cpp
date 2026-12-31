@@ -1,5 +1,6 @@
 #include "llama-attn-blocks.h"
 
+#include "llama-attn-blocks-card.h"
 #include "llama-attn-cut.h"
 #include "llama-impl.h"
 
@@ -8,6 +9,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <string>
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #define ATTN_BLOCKS_AVX2
@@ -22,17 +25,36 @@ static constexpr int     G_MAX    = 8;    // heads that are computed together
 static constexpr size_t  N_CHATS  = 16;   // chats that are remembered, the one that rested longest is forgotten
 static constexpr float   FLOOR    = 0.3f; // chance of blocks without attention, in units of an even spread
 static constexpr float   SURE     = 0.05f;
-static constexpr float   KEEP     = 0.8f; // how much of the attention a block once had is remembered per token
+static constexpr float   KEEP     = llama_attn_blocks::KEEP;
 
 // share of the cells that were read, printed at exit with LLAMA_ATTN_BLOCKS_STATS
 // tl: implements llama-fork/REQ-0020
 static struct attn_blocks_stats {
     std::atomic<int64_t> n_read{0}, n_all{0}, n_full{0}, n_op{0};
+    std::mutex mutex;
+    std::map<std::string, int64_t> where; // device, how often
     const bool on = std::getenv("LLAMA_ATTN_BLOCKS_STATS") != nullptr;
     ~attn_blocks_stats() {
-        if (on && n_op > 0) { fprintf(stderr, "ATTN_BLOCKS read %.4f of the cells, %lld of %lld in full\n", (double) n_read/n_all, (long long) n_full, (long long) n_op); }
+        if (!on || n_op == 0) { return; }
+        fprintf(stderr, "ATTN_BLOCKS read %.4f of the cells, %lld of %lld in full, on", (double) n_read/n_all, (long long) n_full, (long long) n_op);
+        for (const auto & w : where) { fprintf(stderr, " %s", w.first.c_str()); }
+        fprintf(stderr, "\n");
     }
 } stats;
+
+void llama_attn_blocks::count(const char * device, int64_t n_read, int64_t n_all) {
+    stats.n_read += n_read;
+    stats.n_all  += n_all;
+    stats.n_full += n_read == n_all;
+    stats.n_op++;
+    if (stats.on) {
+        std::lock_guard<std::mutex> lock(stats.mutex);
+        stats.where[device]++;
+    }
+}
+
+llama_attn_blocks::llama_attn_blocks()  = default;
+llama_attn_blocks::~llama_attn_blocks() = default;
 
 // tl: implements llama-fork/REQ-0009, llama-fork/REQ-0011
 void llama_attn_blocks::draw(const std::vector<float> & u, double want, uint32_t seed, std::vector<pick> & out) {
@@ -62,6 +84,28 @@ void llama_attn_blocks::draw(const std::vector<float> & u, double want, uint32_t
         run += u[i]*f;
         if (run >= 1.0) { run -= 1.0; out.push_back({ (int32_t) i, (float) (1.0/(u[i]*f)) }); }
     }
+}
+
+int64_t llama_attn_blocks::n_old(int64_t n_cells) { return std::max<int64_t>(0, (n_cells - N_NEWEST)/W); }
+
+// tl: implements llama-fork/REQ-0008, llama-fork/REQ-0009, llama-fork/REQ-0022
+void llama_attn_blocks::choose(std::vector<float> & u, int64_t n_cells, uint32_t seed, std::vector<pick> & out) const {
+    const int64_t n_old = u.size(), n_all = (n_cells + W - 1)/W;
+    out.clear();
+    if (n_old > 0) {
+        const double want = (double) share*n_cells/W - (double) (n_cells - n_old*W)/W - 1.0; // block 0 and the newest are read anyway
+        // attention may move on to the next block
+        for (int64_t b = n_old - 1; b > 0; --b) { u[b] = std::max(u[b], u[b - 1]); }
+        // blocks that held this much of a head's attention are read for certain, even if that is more than the share
+        int64_t n_sure = 0;
+        for (int64_t b = 1; b < n_old; ++b) {
+            const bool sure = u[b] >= SURE;
+            n_sure += sure;
+            u[b] = sure ? 1e6f : u[b] + FLOOR/n_old;
+        }
+        draw(u, std::max(want, n_sure + 1.0), seed, out);
+    }
+    for (int64_t b = n_old; b < n_all; ++b) { out.push_back({ (int32_t) b, 1.0f }); }
 }
 
 // one op as seen by the kernels
@@ -297,20 +341,19 @@ static int64_t n_blocks(int64_t n) { return (n + W - 1)/W; }
 // taken: the memories of the other chats of this step
 // tl: implements llama-fork/REQ-0007, llama-fork/REQ-0008, llama-fork/REQ-0021
 static void choose(const llama_attn_blocks::layer & l, const float * q, int64_t dk, int64_t n_head, int64_t n_kv_head, const cells & c, const std::vector<llama_attn_blocks::plan> & taken, size_t n_taken, llama_attn_blocks::plan & res) {
-    const int64_t n_vis = c.n_vis, g = n_head/n_kv_head, n_old = std::max<int64_t>(0, (n_vis - N_NEWEST)/W), n_all = (n_vis + W - 1)/W;
-    const double  want = (double) l.self->share*n_vis/W - (double) (n_vis - n_old*W)/W - 1.0; // block 0 and the newest are read anyway
+    const int64_t g = n_head/n_kv_head, n_old = llama_attn_blocks::n_old(c.n_vis);
     res.known = -1;
     for (size_t i = 0; i < l.chats.size() && res.known < 0; ++i) {
         // two chats that are still the same each need their own memory
         const bool free = std::none_of(taken.begin(), taken.begin() + n_taken, [&](const auto & t) { return t.known == (int) i; });
         if (free && continues(l.chats[i], c)) { res.known = i; }
     }
-    const bool some = l.self->share < 1.0f && res.known >= 0 && n_old >= 8 && n_old <= l.chats[res.known].n_mem;
+    const bool some = l.self->share < 1.0f && res.known >= 0 && n_old >= llama_attn_blocks::N_MIN && n_old <= l.chats[res.known].n_mem;
     res.picks.resize(n_kv_head);
     std::vector<float> u;
     for (int64_t kv = 0; kv < n_kv_head; ++kv) {
-        auto & p = res.picks[kv];
-        p.clear();
+        uint32_t seed = 0; // changes with the query, the same query gives the same blocks
+        u.clear();
         if (some) {
             const auto & known = l.chats[res.known];
             u.assign(n_old, 0.0f);
@@ -318,20 +361,9 @@ static void choose(const llama_attn_blocks::layer & l, const float * q, int64_t 
                 const float * m = known.mem.data() + h*known.n_mem;
                 for (int64_t b = 0; b < n_old; ++b) { u[b] = std::max(u[b], m[b]); }
             }
-            // attention may move on to the next block
-            for (int64_t b = n_old - 1; b > 0; --b) { u[b] = std::max(u[b], u[b - 1]); }
-            // blocks that held this much of a head's attention are read for certain, even if that is more than the share
-            int64_t n_sure = 0;
-            for (int64_t b = 1; b < n_old; ++b) {
-                const bool sure = u[b] >= SURE;
-                n_sure += sure;
-                u[b] = sure ? 1e6f : u[b] + FLOOR/n_old;
-            }
-            uint32_t seed; // changes with the query, the same query gives the same blocks
             memcpy(&seed, q + kv*g*dk, 4);
-            llama_attn_blocks::draw(u, std::max(want, n_sure + 1.0), seed + (uint32_t) kv, p);
         }
-        for (int64_t b = some ? n_old : 0; b < n_all; ++b) { p.push_back({ (int32_t) b, 1.0f }); }
+        l.self->choose(u, c.n_vis, seed + (uint32_t) kv, res.picks[kv]);
     }
 }
 
@@ -352,10 +384,7 @@ static void op_read(ggml_tensor * dst, int ith, int nth, void * userdata) {
             const int64_t n_all = (c.n_vis + W - 1)/W*n_kv_head;
             int64_t n_read = 0;
             for (auto & p : plans[i].picks) { n_read += p.size(); }
-            stats.n_read += n_read;
-            stats.n_all  += n_all;
-            stats.n_full += n_read == n_all;
-            stats.n_op++;
+            llama_attn_blocks::count("CPU", n_read, n_all);
         }
     }
     if (ith == 0) { l.plans = plans; } // read by the next op

@@ -1148,6 +1148,8 @@ struct llm_graph_amax_src1 {
     ggml_tensor * scale_s; // scale to undo on the matmul result, or nullptr
 };
 
+class llm_graph_input_attn_blocks;
+
 struct llm_graph_context {
     const llama_model & model;
 
@@ -1214,6 +1216,8 @@ struct llm_graph_context {
 
     ggml_context * ctx0 = nullptr;
     ggml_cgraph  * gf   = nullptr;
+
+    mutable llm_graph_input_attn_blocks * inp_attn_blocks = nullptr; // made by the first attention, see build_attn_mha
 
     llm_graph_context(const llm_graph_params & params);
     virtual ~llm_graph_context() = default;

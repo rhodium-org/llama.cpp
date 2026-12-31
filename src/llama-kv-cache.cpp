@@ -518,6 +518,7 @@ void llama_kv_cache::init_rotation(const char * name_tag) {
 }
 
 void llama_kv_cache::clear(bool data) {
+    edited(-1);
     for (uint32_t s = 0; s < n_stream; ++s) {
         v_cells[s].reset();
         v_heads[s] = 0;
@@ -590,7 +591,11 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
         auto & cells = v_cells[seq_to_stream[seq_id]];
         auto & head  = v_heads[seq_to_stream[seq_id]];
 
+        const uint32_t n_before = cells.seq_n_cells(seq_id);
         const uint32_t new_head = cells.seq_rm(seq_id, p0, p1);
+        if (cells.seq_n_cells(seq_id) != n_before) {
+            edited(seq_id);
+        }
 
         // If we freed up a slot, set head to it so searching can start there.
         if (new_head != cells.size() && new_head < head) {
@@ -598,6 +603,7 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
         }
     } else {
         // match any sequence
+        edited(-1);
         for (uint32_t s = 0; s < n_stream; ++s) {
             auto & cells = v_cells[s];
             auto & head  = v_heads[s];
@@ -634,6 +640,7 @@ void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, ll
 
     GGML_ASSERT(seq_id_src >= 0 && (size_t) seq_id_src < seq_to_stream.size());
     GGML_ASSERT(seq_id_dst >= 0 && (size_t) seq_id_dst < seq_to_stream.size());
+    edited(seq_id_dst);
 
     const auto s0 = seq_to_stream[seq_id_src];
     const auto s1 = seq_to_stream[seq_id_dst];
@@ -731,6 +738,7 @@ void llama_kv_cache::seq_keep(llama_seq_id seq_id) {
 
     uint32_t new_head = cells.size();
 
+    edited(-1);
     for (uint32_t i = 0; i < cells.size(); ++i) {
         if (cells.seq_keep(i, seq_id)) {
             if (new_head == cells.size()) {
@@ -760,6 +768,7 @@ void llama_kv_cache::seq_add(llama_seq_id seq_id, llama_pos p0, llama_pos p1, ll
     if (shift == 0) {
         return;
     }
+    edited(-1); // other sequences may share the cells
 
     uint32_t new_head = cells.size();
 
@@ -809,6 +818,7 @@ void llama_kv_cache::seq_div(llama_seq_id seq_id, llama_pos p0, llama_pos p1, in
     if (d == 1) {
         return;
     }
+    edited(-1);
 
     if (p0 < 0) {
         p0 = 0;
@@ -1525,6 +1535,39 @@ static std::vector<llama_kv_rows_slice> get_kv_rows_slices(const llama_ubatch & 
     }
 
     return res;
+}
+
+void llama_kv_cache::edited(llama_seq_id seq_id) {
+    n_edits.resize(seq_to_stream.size());
+    for (size_t s = 0; s < n_edits.size(); ++s) {
+        n_edits[s] += seq_id < 0 || (size_t) seq_id == s;
+    }
+}
+
+// tl: implements llama-fork/REQ-0010, llama-fork/REQ-0022
+bool llama_kv_cache::get_chats(const llama_ubatch & ubatch, const slot_info & sinfo, bool use_rows, std::vector<llama_kv_chat> & res) const {
+    res.clear();
+    const uint32_t n = use_rows ? get_n_kv_slices(ubatch) : sinfo.n_stream();
+    // a cache that shares the cells of another one does not see their edits, and a window forgets cells
+    if (other || n_swa != 0 || (use_rows && n_stream != 1) || n == 0 || ubatch.n_tokens != n) {
+        return false;
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        if (ubatch.n_seq_id[i] != 1) {
+            return false;
+        }
+        const llama_seq_id seq_id = ubatch.seq_id[i][0];
+        const auto & cells = v_cells[seq_to_stream[seq_id]];
+        for (const auto & c : res) {
+            if (c.seq_id == seq_id) {
+                return false;
+            }
+        }
+        // the lists are in the order of the positions, so a token without edits in between is added at the end
+        const int64_t n_cells = use_rows ? cells.seq_n_cells(seq_id) : cells.used_max_p1();
+        res.push_back({ seq_id, ubatch.pos[i], n_cells, (size_t) seq_id < n_edits.size() ? n_edits[seq_id] : 0 });
+    }
+    return true;
 }
 
 uint32_t llama_kv_cache::get_n_kv_rows(const llama_ubatch & ubatch) const {
@@ -2625,6 +2668,8 @@ const slot_info_vec_t *   sinfos_in) {
     // TODO: fix incosistent handling of `seq_id < 0` and `seq_id == -1` in the codebase [TAG_LLAMA_SEQ_ID_NEG]
     GGML_ASSERT(seq_id == -1 || (seq_id >= 0 && (size_t) seq_id < seq_to_stream.size()));
 
+    edited(seq_id);
+
     if (sinfos_out) {
         sinfos_out->assign(n_stream, slot_info{});
     }
@@ -3356,6 +3401,11 @@ uint32_t llama_kv_cache_context::get_n_kv() const {
 
 uint32_t llama_kv_cache_context::get_n_kv_rows() const {
     return n_kv_rows;
+}
+
+bool llama_kv_cache_context::get_chats(bool use_rows, std::vector<llama_kv_chat> & res) const {
+    res.clear();
+    return !ubatches.empty() && kv->get_chats(ubatches[i_cur], sinfos[i_cur], use_rows && n_kv_rows > 0, res);
 }
 
 ggml_type llama_kv_cache_context::type_k() const {

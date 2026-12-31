@@ -1046,6 +1046,10 @@ ggml_backend_buffer_t ggml_backend_dev_buffer_from_host_ptr(ggml_backend_dev_t d
 
 bool ggml_backend_dev_supports_op(ggml_backend_dev_t device, const struct ggml_tensor * op) {
     GGML_ASSERT(device);
+    // the other backends would compute the attention and leave the shares unwritten, without a word
+    if (op->op == GGML_OP_FLASH_ATTN_EXT && op->src[8] != NULL && strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device)), "CUDA") != 0) {
+        return false;
+    }
     return device->iface.supports_op(device, op);
 }
 

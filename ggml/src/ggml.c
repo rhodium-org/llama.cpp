@@ -5678,6 +5678,27 @@ void ggml_flash_attn_ext_add_sinks(
     ggml_flash_attn_ext_set_sinks(a, sinks);
 }
 
+// tl: implements llama-fork/REQ-0022
+void ggml_flash_attn_ext_set_shares(
+        struct ggml_tensor * a,
+        struct ggml_tensor * shares) {
+    if (!shares) {
+        a->src[8] = NULL;
+        return;
+    }
+
+    const struct ggml_tensor * kv_rows = a->src[5];
+
+    GGML_ASSERT(a->op == GGML_OP_FLASH_ATTN_EXT);
+    GGML_ASSERT(kv_rows && a->src[0]->ne[1] == 1 && a->src[1]->ne[2] == 1);
+    GGML_ASSERT(shares->type == GGML_TYPE_F32 && ggml_is_contiguous_rows(shares));
+    GGML_ASSERT(kv_rows->ne[0] % GGML_FATTN_SHARE_ROWS == 0);
+    GGML_ASSERT(shares->ne[0] == kv_rows->ne[0]/GGML_FATTN_SHARE_ROWS && shares->ne[1] == kv_rows->ne[1]);
+    GGML_ASSERT(shares->ne[2] == 1 && shares->ne[3] == 1);
+
+    a->src[8] = shares;
+}
+
 // deprecated
 bool ggml_flash_attn_ext_has_indexed_bias(const struct ggml_tensor * a) {
     return ggml_flash_attn_ext_bias_is_indexed(a);

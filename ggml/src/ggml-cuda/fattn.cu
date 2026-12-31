@@ -182,6 +182,73 @@ DECL_FATTN_COMBINE(512);
 
 #undef DECL_FATTN_COMBINE
 
+// the largest share of the attention that one of the Q heads of a slice gave to each block of GGML_FATTN_SHARE_ROWS rows,
+// one CUDA block per slice with one warp per Q head
+// tl: implements llama-fork/REQ-0022
+static __global__ void flash_attn_shares(
+        const float2 * mass_ptr, const int * KV_max, float * shares, const int n_chunks, const int n_head_pad, const int64_t stride_shares) {
+    ggml_cuda_pdl_sync();
+    constexpr int chunks_per_share = GGML_FATTN_SHARE_ROWS/FATTN_MASS_ROWS;
+    static_assert(chunks_per_share == 2, "bad mass configuration");
+
+    __shared__ float2 total[32]; // maximum and 1/sum of each head
+
+    const int slice = blockIdx.x;
+    const float2 * mass = mass_ptr + int64_t(slice)*n_head_pad*n_chunks;
+    const int n_live = KV_max ? KV_max[slice]/FATTN_MASS_ROWS : n_chunks; // the rest is padding that the kernel skipped
+
+    float kqmax = -FLT_MAX/2.0f;
+    for (int i = threadIdx.x; i < n_live; i += WARP_SIZE) {
+        const float2 m = mass[threadIdx.y*n_chunks + i];
+        if (m.y > 0.0f) {
+            kqmax = fmaxf(kqmax, m.x);
+        }
+    }
+    kqmax = warp_reduce_max(kqmax);
+
+    float sum = 0.0f;
+    for (int i = threadIdx.x; i < n_live; i += WARP_SIZE) {
+        const float2 m = mass[threadIdx.y*n_chunks + i];
+        if (m.y > 0.0f) {
+            sum += expf(m.x - kqmax)*m.y;
+        }
+    }
+    sum = warp_reduce_sum(sum);
+
+    if (threadIdx.x == 0) {
+        total[threadIdx.y] = make_float2(kqmax, sum > 0.0f ? 1.0f/sum : 0.0f);
+    }
+    __syncthreads();
+
+    for (int ib = threadIdx.y*WARP_SIZE + threadIdx.x; ib < n_chunks/chunks_per_share; ib += blockDim.y*WARP_SIZE) {
+        float share = 0.0f;
+        if (ib*chunks_per_share < n_live) {
+            for (int h = 0; h < int(blockDim.y); ++h) {
+                const float4 m = ((const float4 *) (mass + h*n_chunks))[ib]; // both chunks
+                float s = 0.0f;
+                s += m.y > 0.0f ? expf(m.x - total[h].x)*m.y : 0.0f;
+                s += m.w > 0.0f ? expf(m.z - total[h].x)*m.w : 0.0f;
+                share = fmaxf(share, s*total[h].y);
+            }
+        }
+        shares[slice*stride_shares + ib] = share;
+    }
+}
+
+void launch_fattn_shares(cudaStream_t stream, const float2 * mass, const int * KV_max, const ggml_tensor * dst, const int n_head_pad) {
+    const ggml_tensor * Q       = dst->src[0];
+    const ggml_tensor * kv_rows = dst->src[5];
+    const ggml_tensor * shares  = dst->src[8];
+
+    const dim3 blocks_num(Q->ne[3], 1, 1);
+    const dim3 block_dim(WARP_SIZE, Q->ne[2], 1);
+
+    const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(blocks_num, block_dim, 0, stream);
+    ggml_cuda_kernel_launch(flash_attn_shares, launch_params,
+        mass, KV_max, (float *) shares->data, int(kv_rows->ne[0]/FATTN_MASS_ROWS), n_head_pad, int64_t(shares->nb[1]/sizeof(float)));
+    CUDA_CHECK(cudaGetLastError());
+}
+
 #if !defined(GGML_USE_MUSA)
 
 // columns per thread and pass of flash_attn_mask_to_sparse_indices, fewer for 8 queries to limit the registers for the loads
@@ -928,6 +995,35 @@ static bool ggml_cuda_fattn_kv_type_supported(const ggml_type type) {
     }
 }
 
+// the kernels that can also tell where the attention went, see ggml_flash_attn_ext_set_shares
+static bool ggml_cuda_flash_attn_ext_shares_supported(const int device, const ggml_tensor * dst) {
+#if defined(GGML_USE_HIP) || defined(GGML_USE_MUSA)
+    GGML_UNUSED(device); GGML_UNUSED(dst);
+    return false;
+#else
+    const int cc = ggml_cuda_info().devices[device].cc;
+    const ggml_tensor * Q       = dst->src[0];
+    const ggml_tensor * K       = dst->src[1];
+    const ggml_tensor * V       = dst->src[2];
+    const ggml_tensor * kv_rows = dst->src[5];
+
+    float max_bias = 0.0f, logit_softcap = 0.0f;
+    memcpy(&max_bias,      (const float *) dst->op_params + 1, sizeof(float));
+    memcpy(&logit_softcap, (const float *) dst->op_params + 2, sizeof(float));
+
+    // a block of flash_attn_shares has one warp per Q head
+    if (!turing_mma_available(cc) || !kv_rows || !dst->src[3] || dst->src[4] || ggml_flash_attn_ext_has_bias(dst) || max_bias != 0.0f || logit_softcap != 0.0f ||
+            kv_rows->ne[0] % FATTN_KQ_STRIDE != 0 || Q->ne[1] != 1 || K->ne[2] != 1 || Q->ne[2] > 32 || K->type != V->type || K->ne[0] != V->ne[0]) {
+        return false;
+    }
+    if (K->type == GGML_TYPE_F16) {
+        const int ncols2 = ggml_cuda_flash_attn_ext_mma_f16_get_ncols2(cc, dst);
+        return ncols2 <= 8 && ggml_cuda_flash_attn_ext_mma_f16_may_write_mass(K->ne[0], V->ne[0], 8/ncols2, ncols2);
+    }
+    return K->type != GGML_TYPE_F32 && ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type) != nullptr;
+#endif // defined(GGML_USE_HIP) || defined(GGML_USE_MUSA)
+}
+
 static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const ggml_tensor * dst) {
 #ifndef FLASH_ATTN_AVAILABLE
     GGML_UNUSED(device); GGML_UNUSED(dst);
@@ -944,6 +1040,10 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
     const bool V_is_K_view = V->view_src && (V->view_src == K || (V->view_src == K->view_src && V->view_offs == K->view_offs));
 
     if (ggml_flash_attn_ext_has_bias(dst) && !ggml_flash_attn_ext_bias_is_indexed(dst)) {
+        return BEST_FATTN_KERNEL_NONE;
+    }
+
+    if (dst->src[8] && !ggml_cuda_flash_attn_ext_shares_supported(device, dst)) {
         return BEST_FATTN_KERNEL_NONE;
     }
 

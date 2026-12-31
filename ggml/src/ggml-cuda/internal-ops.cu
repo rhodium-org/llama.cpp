@@ -49,6 +49,72 @@ static void ggml_cuda_internal_saxpy(ggml_backend_cuda_context & ctx, ggml_tenso
         (const float *) x->data, (const float *) y->data, (float *) dst->data, a, n);
 }
 
+// see ggml_compute_forward_internal_block_rows: blocks, log_weights, mask, kv_rows -> K/V rows (I32) or their mask (F16)
+// tl: implements llama-fork/REQ-0022
+#define CUDA_BLOCK_ROWS_BLOCK_SIZE 256
+
+template <typename T>
+static __global__ void block_rows(
+        const int32_t * blocks, const float * log_weights, const half * mask, const int32_t * kv_rows, T * dst,
+        const int64_t n, const int W, const int n_block, const int n_head, const int n_chat, const int n_kv, const int64_t stride) {
+    const int64_t id = (int64_t) blockDim.x*blockIdx.x + threadIdx.x;
+    if (id >= n) {
+        return;
+    }
+    const int64_t ib   = id/W;
+    const int     head = ib/n_block%n_head;
+    const int64_t chat = ib/((int64_t) n_block*n_head)%n_chat;
+    const int     b    = blocks[ib];
+    const int64_t cell = (int64_t) b*W + id%W;
+
+    const int64_t row = b < 0 || cell >= n_kv ? -1 : kv_rows ? kv_rows[chat*n_kv + cell] : chat*stride + cell;
+    if constexpr (std::is_same_v<T, int32_t>) {
+        dst[id] = row < 0 ? -1 : row*n_head + head;
+    } else {
+        dst[id] = __float2half((row < 0 ? -INFINITY : __half2float(mask[chat*n_kv + cell])) + log_weights[ib]);
+    }
+}
+
+static bool ggml_cuda_internal_block_rows_supported(const ggml_tensor * op) {
+    const ggml_tensor * blocks = op->src[0];
+    const ggml_tensor * mask   = op->src[2];
+    const ggml_tensor * rows   = op->src[3];
+
+    return blocks != nullptr && op->src[1] != nullptr && mask != nullptr &&
+        blocks->type == GGML_TYPE_I32 && op->src[1]->type == GGML_TYPE_F32 && mask->type == GGML_TYPE_F16 &&
+        (rows == nullptr || rows->type == GGML_TYPE_I32) && (op->type == GGML_TYPE_I32 || op->type == GGML_TYPE_F16);
+}
+
+static void ggml_cuda_internal_block_rows(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+    const ggml_tensor * blocks      = dst->src[0];
+    const ggml_tensor * log_weights = dst->src[1];
+    const ggml_tensor * mask        = dst->src[2];
+    const ggml_tensor * kv_rows     = dst->src[3];
+
+    const int     W      = dst->op_params[GGML_INTERNAL_OP_PARAMS + 0];
+    const int64_t stride = dst->op_params[GGML_INTERNAL_OP_PARAMS + 1];
+    const int64_t n      = ggml_nelements(dst);
+
+    GGML_ASSERT(ggml_are_same_shape(blocks, log_weights) && ggml_is_contiguous(blocks) && ggml_is_contiguous(log_weights));
+    GGML_ASSERT(mask->ne[1] == 1 && mask->ne[2] == 1 && mask->ne[3] == blocks->ne[2] && ggml_is_contiguous(mask));
+    GGML_ASSERT(!kv_rows || (kv_rows->ne[0] == mask->ne[0] && kv_rows->ne[1] == blocks->ne[2] && ggml_is_contiguous(kv_rows)));
+    GGML_ASSERT(ggml_is_contiguous(dst) && n == W*ggml_nelements(blocks));
+
+    const int64_t num_blocks = (n + CUDA_BLOCK_ROWS_BLOCK_SIZE - 1)/CUDA_BLOCK_ROWS_BLOCK_SIZE;
+    const int32_t * rows_d = kv_rows ? (const int32_t *) kv_rows->data : nullptr;
+    auto launch = [&](auto * dst_d) {
+        block_rows<<<num_blocks, CUDA_BLOCK_ROWS_BLOCK_SIZE, 0, ctx.stream()>>>(
+            (const int32_t *) blocks->data, (const float *) log_weights->data, (const half *) mask->data, rows_d, dst_d,
+            n, W, blocks->ne[0], blocks->ne[1], blocks->ne[2], mask->ne[0], stride);
+    };
+    if (dst->type == GGML_TYPE_I32) {
+        launch((int32_t *) dst->data);
+    } else {
+        launch((half *) dst->data);
+    }
+    CUDA_CHECK(cudaGetLastError());
+}
+
 // the MoE expert cache: the experts of a group of layers share its slots, with one LRU list per frequency class
 // its state is in tensors that the ops update in place:
 //   map      I32 [n_expert, n_layer]: slot of each expert, -1 if not cached
@@ -1325,6 +1391,7 @@ struct ggml_cuda_internal_op {
 static const ggml_cuda_internal_op ggml_cuda_internal_ops[] = {
     { "ggml_internal_saxpy",        ggml_cuda_internal_saxpy_supported,        ggml_cuda_internal_saxpy        },
     { "ggml_internal_top_k_rows",   ggml_cuda_internal_top_k_rows_supported,   ggml_cuda_op_top_k_rows         },
+    { "ggml_internal_block_rows",   ggml_cuda_internal_block_rows_supported,   ggml_cuda_internal_block_rows   },
 #ifdef GGML_CUDA_INTERNAL_CACHE_OPS
     { "ggml_internal_cache_assign", ggml_cuda_internal_cache_assign_supported, ggml_cuda_internal_cache_assign },
     { "ggml_internal_cache_book",   ggml_cuda_internal_cache_book_supported,   ggml_cuda_internal_cache_book   },

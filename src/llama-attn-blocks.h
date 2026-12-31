@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <vector>
 
 // Attention for one new token that reads the past in whole blocks of neighbouring cells, once for all query heads that share
@@ -12,18 +13,38 @@
 // 1/probability, so that the expected sums stay those of the full attention. The newest cells are always read.
 // Every chat has a memory of its own, found again by its keys, so chats may take turns or be computed together. The first
 // token after anything but the plain continuation of a known chat (a new one, a cut, a shift) is computed from all blocks.
+struct llama_attn_blocks_card;
+
 struct llama_attn_blocks {
-    static constexpr int64_t W = 32; // cells per block
+    static constexpr int64_t W     = 32;   // cells per block
+    static constexpr int64_t N_MIN = 8;    // below this many old blocks everything is read
+    static constexpr float   KEEP  = 0.8f; // how much of the attention a block once had is remembered per token
+
+    llama_attn_blocks();
+    ~llama_attn_blocks();
 
     float share = -1.0f; // of the cells to read, 0..1, negative = off
 
-    // nullptr if this attention is not covered, the arguments are those of ggml_flash_attn_ext and ggml_flash_attn_ext_rows
+    // for keys and values on the CPU. nullptr if this attention is not covered, the arguments are those of ggml_flash_attn_ext and ggml_flash_attn_ext_rows
     ggml_tensor * build(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask, ggml_tensor * kv_rows, float scale, int il) const;
 
     struct pick { int32_t block; float weight; };
 
     // draws about want of the blocks 1..u.size()-1 with probabilities in proportion to u, block 0 is always taken
     static void draw(const std::vector<float> & u, double want, uint32_t seed, std::vector<pick> & out);
+
+    // blocks before the newest cells, which are always read
+    static int64_t n_old(int64_t n_cells);
+
+    // which blocks to read of n_cells cells. u: the largest share of a head's attention that each of the old blocks held lately,
+    // or empty to read everything. u is changed
+    void choose(std::vector<float> & u, int64_t n_cells, uint32_t seed, std::vector<pick> & out) const;
+
+    // for the statistics: what one layer read for one chat, in blocks of all key heads, and where
+    static void count(const char * device, int64_t n_read, int64_t n_all);
+
+    // for keys and values on a graphics card, nullptr = there are none
+    std::unique_ptr<llama_attn_blocks_card> card;
 
     // what is remembered of a chat between two tokens
     struct chat {

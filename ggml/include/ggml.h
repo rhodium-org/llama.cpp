@@ -2348,6 +2348,15 @@ extern "C" {
             struct ggml_tensor * bias,
             struct ggml_tensor * bias_idxs);
 
+    // Also report where the attention went: the largest share (0..1) that one of the q heads of a slice gave to each
+    // block of GGML_FATTN_SHARE_ROWS mask columns, with the mask counted in. For one query per slice of ggml_flash_attn_ext_rows
+    // and one K/V head. The tensor is written beside the result, so it must live on the device that computes a.
+    // shares: F32 [n_kv/GGML_FATTN_SHARE_ROWS, ne3]
+    #define GGML_FATTN_SHARE_ROWS 32
+    GGML_API void ggml_flash_attn_ext_set_shares(
+            struct ggml_tensor * a,
+            struct ggml_tensor * shares);
+
     GGML_DEPRECATED(GGML_API bool ggml_flash_attn_ext_has_indexed_bias(const struct ggml_tensor * a),
             "use ggml_flash_attn_ext_bias_is_indexed instead");
 

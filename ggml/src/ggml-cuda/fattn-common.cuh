@@ -59,6 +59,7 @@ using fattn_kernel_t = void (*)(
         const int    * __restrict__ KV_rows,
         float        * __restrict__ dst,
         float2       * __restrict__ dst_meta,
+        float2       * __restrict__ mass,
         const float scale,
         const float max_bias,
         const float m0,
@@ -748,6 +749,12 @@ void launch_fattn_mask_to_KV_max(const ggml_cuda_kernel_launch_params & params, 
 template <int DV>
 void launch_fattn_combine_results(const ggml_cuda_kernel_launch_params & params, const float * parts, const float2 * meta, float * dst, int parallel_blocks);
 
+// ggml_flash_attn_ext_set_shares: the kernel writes the partial softmax sums of every FATTN_MASS_ROWS rows, (maximum used, sum of exp(KQ - maximum)),
+// as mass[slice][Q head, padded to whole tiles][n_kv/FATTN_MASS_ROWS], the shares follow from them
+// tl: implements llama-fork/REQ-0022
+#define FATTN_MASS_ROWS 16
+void launch_fattn_shares(cudaStream_t stream, const float2 * mass, const int * KV_max, const ggml_tensor * dst, int n_head_pad);
+
 template <int DV, int ncols1, int ncols2, typename T_K_stride, typename T_V_stride>
 void launch_fattn(
     ggml_backend_cuda_context & ctx, ggml_tensor * dst, fattn_kernel_t fattn_kernel,
@@ -798,6 +805,7 @@ void launch_fattn(
     ggml_cuda_pool_alloc<int>    KV_max(pool);
     ggml_cuda_pool_alloc<float>  dst_tmp(pool);
     ggml_cuda_pool_alloc<float2> dst_tmp_meta(pool);
+    ggml_cuda_pool_alloc<float2> mass(pool);
 
     const char * K_data = (const char *) K->data;
     size_t nb11 = K->nb[1];
@@ -1054,6 +1062,11 @@ void launch_fattn(
     const uint32_t n_head      = Q->ne[2];
     const uint32_t n_head_log2 = 1u << uint32_t(floorf(log2f(float(n_head))));
 
+    const ggml_tensor * shares = dst->src[8];
+    if (shares) {
+        mass.alloc(size_t(n_kv/FATTN_MASS_ROWS)*ntiles_z_gqa*ncols2*K->ne[2]*Q->ne[3]);
+    }
+
     const float m0 = powf(2.0f, -(max_bias       ) / n_head_log2);
     const float m1 = powf(2.0f, -(max_bias / 2.0f) / n_head_log2);
 
@@ -1071,7 +1084,7 @@ void launch_fattn(
         sinks ? ((const float *) sinks->data) : nullptr,
         KV_max.ptr,
         kv_rows ? (const int *) kv_rows->data : nullptr,
-        !stream_k && parallel_blocks > 1 ? dst_tmp.ptr : (float *) KQV->data, dst_tmp_meta.ptr,
+        !stream_k && parallel_blocks > 1 ? dst_tmp.ptr : (float *) KQV->data, dst_tmp_meta.ptr, mass.ptr,
         scale, max_bias, m0, m1, n_head_log2, logit_softcap,
         Q->ne[0], ne01, Q->ne[2], Q->ne[3],
         int32_t(Q->nb[1] / sizeof(float2)), int32_t(Q->nb[2] / sizeof(float2)), int32_t(Q->nb[3] / sizeof(float2)),
@@ -1137,4 +1150,8 @@ void launch_fattn(
             dst_tmp.ptr, dst_tmp_meta.ptr, (float *) KQV->data, parallel_blocks);
     }
     CUDA_CHECK(cudaGetLastError());
+
+    if (shares) {
+        launch_fattn_shares(main_stream, mass.ptr, KV_max.ptr, dst, ntiles_z_gqa*ncols2);
+    }
 }

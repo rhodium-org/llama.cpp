@@ -20,7 +20,7 @@ static constexpr __device__ int ggml_cuda_fattn_vec_get_nthreads_device() {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wpass-failed"
 #endif // __clang__
-template<int D, int ncols, ggml_type type_K, ggml_type type_V, bool use_logit_softcap, bool bias_indexed, bool use_kv_rows> // D == head size
+template<int D, int ncols, ggml_type type_K, ggml_type type_V, bool use_logit_softcap, bool bias_indexed, bool use_kv_rows, bool write_mass = false> // D == head size
 __launch_bounds__(ggml_cuda_fattn_vec_get_nthreads_device(), 1)
 static __global__ void flash_attn_ext_vec(
         const float2 * Q_ptr,
@@ -32,6 +32,7 @@ static __global__ void flash_attn_ext_vec(
         const int   * KV_rows_ptr,
         float       * dst_ptr,
         float2      * dst_meta_ptr,
+        float2      * mass_ptr,
         const float scale,
         const float max_bias,
         const float m0,
@@ -343,6 +344,18 @@ static __global__ void flash_attn_ext_vec(
             KQ_sum[j] = KQ_sum[j]*KQ_max_scale + KQ_reg[j];
             KQ[j*nthreads + tid] = KQ_reg[j];
 
+            if constexpr (write_mass) {
+                // the 32 rows of this warp have one maximum, so one sum says it all
+                static_assert(ncols == 1 && WARP_SIZE == 2*FATTN_MASS_ROWS, "bad mass configuration");
+                const float sum = warp_reduce_sum(KQ_reg[j]);
+                if (threadIdx.x == 0) {
+                    float2 * mass = mass_ptr + (int64_t(sequence)*ne02 + head)*(ne11/FATTN_MASS_ROWS) + (k_VKQ_0 + threadIdx.y*WARP_SIZE)/FATTN_MASS_ROWS;
+                    mass[0] = make_float2(KQ_max[j], sum);
+                    mass[1] = make_float2(KQ_max[j], 0.0f);
+                }
+            }
+            (void) 0; // Workaround for nvcc <= 12.6 bug: a discarded if constexpr branch drops a #pragma unroll immediately afterwards.
+
 #ifdef V_DOT2_F32_F16_AVAILABLE
             const half2 KQ_max_scale_h2 = make_half2(KQ_max_scale, KQ_max_scale);
 #pragma unroll
@@ -557,7 +570,7 @@ static __global__ void flash_attn_ext_vec(
         dst_meta[((sequence*int(ne01.z) + ic0 + tid)*ne02 + head)*gridDim.y + blockIdx.y] = make_float2(KQ_max[tid], KQ_sum[tid]);
     }
 #else
-    GGML_UNUSED_VARS(Q_ptr, K_ptr, V_ptr, mask_ptr, sinks_ptr, KV_max_ptr, KV_rows_ptr, dst_ptr, dst_meta_ptr, scale,
+    GGML_UNUSED_VARS(Q_ptr, K_ptr, V_ptr, mask_ptr, sinks_ptr, KV_max_ptr, KV_rows_ptr, dst_ptr, dst_meta_ptr, mass_ptr, scale,
         max_bias, m0, m1, n_head_log2, logit_softcap,
         ne00, ne01, ne02, ne03,
               s01,  s02,  s03,
@@ -584,6 +597,15 @@ void ggml_cuda_flash_attn_ext_vec_case_impl(ggml_backend_cuda_context & ctx, ggm
         if (dst->src[5]) {
             fattn_kernel = flash_attn_ext_vec<D, cols_per_block, type_K, type_V, use_logit_softcap, false, true>;
         }
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+        // only for the types of a K/V cache that are the same, see ggml_cuda_flash_attn_ext_shares_supported
+        if constexpr (type_K == type_V) {
+            if (dst->src[8]) {
+                constexpr bool write_mass = true;
+                fattn_kernel = flash_attn_ext_vec<D, cols_per_block, type_K, type_V, use_logit_softcap, false, true, write_mass>;
+            }
+        }
+#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
     }
     if constexpr (cols_per_block == 1 && (D == 64 || D == 128) && !use_logit_softcap) {
         if (ggml_flash_attn_ext_bias_is_indexed(dst)) {

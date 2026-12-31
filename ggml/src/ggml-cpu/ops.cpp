@@ -10067,6 +10067,7 @@ void ggml_compute_forward_flash_attn_ext(
         const ggml_compute_params * params,
         ggml_tensor * dst) {
     GGML_ASSERT(!ggml_flash_attn_ext_has_bias(dst) || ggml_flash_attn_ext_bias_is_indexed(dst));
+    GGML_ASSERT(dst->src[8] == NULL && "the shares are only written by the CUDA backend");
     switch (ggml_prec_get_acc(dst)) {
         case GGML_PREC_UNDEFINED:
         case GGML_PREC_F32:
@@ -12805,6 +12806,50 @@ static void ggml_compute_forward_internal_saxpy(
     }
 }
 
+// the K/V rows of chosen blocks of cells for ggml_flash_attn_ext_rows, where every K/V head of every chat is a slice (I32), or their mask (F16)
+//   blocks:      I32 [n_block, n_head_kv, n_chat, n_layer], negative = none
+//   log_weights: F32, same shape, added to the mask
+//   mask:        F16 [n_kv, 1, 1, n_chat]
+//   kv_rows:     I32 [n_kv, n_chat], the cache row of each cell, or NULL: a cell is a row, and the rows of the chats lie op_params[1] apart
+//   dst:         [n_block*W, n_head_kv*n_chat, n_layer], W = op_params[0]
+// tl: implements llama-fork/REQ-0022
+static void ggml_compute_forward_internal_block_rows(
+        const ggml_compute_params * params,
+        ggml_tensor * dst) {
+    const ggml_tensor * blocks      = dst->src[0];
+    const ggml_tensor * log_weights = dst->src[1];
+    const ggml_tensor * mask        = dst->src[2];
+    const ggml_tensor * kv_rows     = dst->src[3];
+
+    const int64_t W      = ggml_get_op_params_i32(dst, GGML_INTERNAL_OP_PARAMS + 0);
+    const int64_t stride = ggml_get_op_params_i32(dst, GGML_INTERNAL_OP_PARAMS + 1);
+    const int64_t n_kv   = mask->ne[0];
+    const int64_t n_head = blocks->ne[1];
+    const int64_t n_chat = blocks->ne[2];
+
+    GGML_ASSERT(blocks->type == GGML_TYPE_I32 && log_weights->type == GGML_TYPE_F32 && mask->type == GGML_TYPE_F16);
+    GGML_ASSERT(ggml_are_same_shape(blocks, log_weights) && ggml_is_contiguous(blocks) && ggml_is_contiguous(log_weights));
+    GGML_ASSERT(mask->ne[1] == 1 && mask->ne[2] == 1 && mask->ne[3] == n_chat && ggml_is_contiguous(mask));
+    GGML_ASSERT(!kv_rows || (kv_rows->type == GGML_TYPE_I32 && kv_rows->ne[0] == n_kv && kv_rows->ne[1] == n_chat && ggml_is_contiguous(kv_rows)));
+    GGML_ASSERT(ggml_is_contiguous(dst) && ggml_nelements(dst) == W*ggml_nelements(blocks));
+
+    for (int64_t ib = params->ith; ib < ggml_nelements(blocks); ib += params->nth) {
+        const int64_t head = ib/blocks->ne[0]%n_head;
+        const int64_t chat = ib/(blocks->ne[0]*n_head)%n_chat;
+        const int64_t b    = ((const int32_t *) blocks->data)[ib];
+        for (int64_t i = 0; i < W; ++i) {
+            const int64_t cell = b*W + i;
+            int64_t row = b < 0 || cell >= n_kv ? -1 : kv_rows ? ((const int32_t *) kv_rows->data)[chat*n_kv + cell] : chat*stride + cell;
+            if (dst->type == GGML_TYPE_I32) {
+                ((int32_t *) dst->data)[ib*W + i] = row < 0 ? -1 : row*n_head + head;
+            } else {
+                const float m = row < 0 ? -INFINITY : GGML_CPU_FP16_TO_FP32(((const ggml_fp16_t *) mask->data)[chat*n_kv + cell]);
+                ((ggml_fp16_t *) dst->data)[ib*W + i] = GGML_CPU_FP32_TO_FP16(m + ((const float *) log_weights->data)[ib]);
+            }
+        }
+    }
+}
+
 typedef void (*ggml_internal_op_fun)(const ggml_compute_params * params, ggml_tensor * dst);
 
 static const struct {
@@ -12813,6 +12858,7 @@ static const struct {
 } ggml_internal_ops[] = {
     { "ggml_internal_saxpy",      ggml_compute_forward_internal_saxpy },
     { "ggml_internal_top_k_rows", ggml_compute_forward_top_k_rows     },
+    { "ggml_internal_block_rows", ggml_compute_forward_internal_block_rows },
 };
 
 static ggml_internal_op_fun ggml_internal_op_find(const char * id) {
