@@ -1,7 +1,8 @@
 // Compares attention cuts on long conversations. Every conversation is read once with the exact attention, then each
 // configuration continues from the same saved state, so that only generation differs.
 // Each input line: number of tokens to read, then the token ids. Config: exact, the cut (0.001), the cut with sampling (0.001s)
-// or guided blocks with the share to read (b0.25, b1 = exact)
+// or guided blocks with the share to read (b0.25, b1 = exact), or the exact attention with another number of threads (t3): that
+// changes nothing but the rounding, and still many replies. It is the yardstick for all the others
 // env STATE=prefix: keep the state of every conversation in a file and use it if it is there, so that a long text is read once
 // env REPEAT=n: put the conversation n times into the memory, one behind the other. For timing lengths that take too long to read;
 // the replies mean nothing then, and neither do lengths beyond what the model was trained for
@@ -78,7 +79,9 @@ int main(int argc, char ** argv) {
         cp.type_k = cp.type_v = type;
         cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
         cp.op_offload = false; // nothing of the replies goes to a graphics card
-        if (c[0] == 'b') {
+        if (c[0] == 't') {
+            cp.n_threads = atoi(c.c_str() + 1);
+        } else if (c[0] == 'b') {
             cp.attn_blocks = atof(c.c_str() + 1);
         } else if (c != "exact") {
             cp.attn_cut = atof(c.c_str());
