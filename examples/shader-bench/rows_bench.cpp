@@ -43,8 +43,8 @@ int main(int argc, char ** argv) {
                 for (int i = 0; i < N_DATA; ++i) { ggml_backend_tensor_set(k[i], b.data(), 0, b.size()); ggml_backend_tensor_set(v[i], b.data(), 0, b.size()); }
                 ggml_backend_tensor_set(q, f.data(), 0, D*H*sizeof(float));
             }
-            struct config { const char * name; double share; bool rows; };
-            const config configs[] = { { "normal", 1.0, false }, { "all as blocks", 1.0, true }, { "1/2", 0.5, true }, { "1/4", 0.25, true }, { "1/8", 0.125, true }, { "1/16", 0.0625, true } };
+            struct config { const char * name; double share; bool rows, report; }; // report: where the attention went, too
+            const config configs[] = { { "normal", 1.0, false, false }, { "all as blocks", 1.0, true, false }, { "with report", 1.0, true, true }, { "1/2", 0.5, true, false }, { "1/4", 0.25, true, false }, { "with report", 0.25, true, true }, { "1/8", 0.125, true, false }, { "with report", 0.125, true, true } };
             for (int round = 0; round < 2; ++round) {
                 printf("%-4s %6d", ggml_type_name(type), (int) n);
                 for (const auto & c : configs) {
@@ -52,12 +52,14 @@ int main(int argc, char ** argv) {
                     const int64_t nl = GGML_PAD((int64_t) (n*c.share), 256);
                     ggml_tensor * rows = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, nl, KV);
                     ggml_tensor * mask = ggml_new_tensor_4d(ctx, GGML_TYPE_F16, nl, 1, 1, c.rows ? KV : 1);
+                    ggml_tensor * shares = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, nl/W, KV, L);
                     ggml_cgraph * gf = ggml_new_graph(ctx);
                     for (int i = 0; i < L; ++i) {
                         ggml_tensor * ki = k[i%N_DATA], * vi = v[i%N_DATA], * o;
                         if (c.rows) {
                             ggml_tensor * qs = ggml_reshape_4d(ctx, q, D, 1, H/KV, KV);
                             o = ggml_flash_attn_ext_rows(ctx, qs, ggml_reshape_2d(ctx, ki, D, KV*n), ggml_reshape_2d(ctx, vi, D, KV*n), mask, rows, 1.0f/std::sqrt((float) D), 0.0f, 0.0f);
+                            if (c.report) { ggml_flash_attn_ext_set_shares(o, ggml_view_2d(ctx, shares, nl/W, KV, shares->nb[1], i*shares->nb[2])); }
                         } else {
                             o = ggml_flash_attn_ext(ctx, ggml_permute(ctx, q, 0, 2, 1, 3), ggml_permute(ctx, ki, 0, 2, 1, 3), ggml_permute(ctx, vi, 0, 2, 1, 3), mask, 1.0f/std::sqrt((float) D), 0.0f, 0.0f);
                         }

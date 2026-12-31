@@ -42,6 +42,7 @@ struct llama_attn_blocks {
 
     // for the statistics: what one layer read for one chat, in blocks of all key heads, and where
     static void count(const char * device, int64_t n_read, int64_t n_all);
+    static void count_step(int64_t t_us, bool new_shape); // choosing for a card, all layers of a step
 
     // for keys and values on a graphics card, nullptr = there are none
     std::unique_ptr<llama_attn_blocks_card> card;

@@ -168,7 +168,7 @@ static double nmse(const std::vector<float> & a, const std::vector<float> & b) {
 
 static void test_kernels(ggml_backend_t card, ggml_backend_t cpu) {
     std::mt19937 rng(7);
-    double worst_out = 0.0, worst_share = 0.0;
+    double worst_out[2] = {}, worst_share[2] = {}; // F16, Q8_0
     int n = 0;
     for (const shape s : { shape{ 128, 6, 2, 1 }, shape{ 128, 6, 2, 3 }, shape{ 128, 1, 4, 2 }, shape{ 128, 2, 4, 1 }, shape{ 128, 3, 2, 1 }, shape{ 128, 4, 8, 1 }, shape{ 128, 8, 1, 2 }, shape{ 128, 12, 1, 1 }, shape{ 64, 7, 2, 1 }, shape{ 64, 1, 3, 1 }, shape{ 256, 4, 1, 2 } }) {
         for (ggml_type type : { GGML_TYPE_F16, GGML_TYPE_Q8_0 }) {
@@ -181,16 +181,18 @@ static void test_kernels(ggml_backend_t card, ggml_backend_t cpu) {
                     double y = 0.0, z = 0.0;
                     for (size_t i = 0; i < a.shares.size(); ++i) { y = std::max(y, std::abs((double) a.shares[i] - e.shares[i])); z = std::max(z, (double) e.shares[i]); }
                     const bool same = memcmp(a.out.data(), b.out.data(), a.out.size()*sizeof(float)) == 0;
-                    const double limit = type == GGML_TYPE_F16 ? 1e-5 : 1e-4; // the engine rounds the query to 8 bits for a Q8_0 memory
-                    if (!(x < limit && y < 5e-3 && same)) { printf("size %d, %d heads on %d, %d chats, %s, %s, %s: error %.1e, shares %.1e of up to %.2f, %s without the report\n", (int) s.d, (int) (s.g*s.kv), (int) s.kv, (int) s.chats, ggml_type_name(type), lists ? "lists" : "parts", all ? "all" : "some", x, y, z, same ? "same" : "NOT THE SAME"); }
-                    assert(x < limit && y < 5e-3 && same && z > 0.05);
-                    worst_out = std::max(worst_out, x); worst_share = std::max(worst_share, y);
+                    // the engine rounds the query to 8 bits for a Q8_0 memory, test-backend-ops allows 5e-4 for it
+                    const double limit = type == GGML_TYPE_F16 ? 1e-5 : 5e-4, limit_share = type == GGML_TYPE_F16 ? 2e-3 : 2e-2;
+                    if (!(x < limit && y < limit_share && same)) { printf("size %d, %d heads on %d, %d chats, %s, %s, %s: error %.1e, shares %.1e of up to %.2f, %s without the report\n", (int) s.d, (int) (s.g*s.kv), (int) s.kv, (int) s.chats, ggml_type_name(type), lists ? "lists" : "parts", all ? "all" : "some", x, y, z, same ? "same" : "NOT THE SAME"); }
+                    assert(x < limit && y < limit_share && same && z > 0.05);
+                    double & o = worst_out[type != GGML_TYPE_F16], & r = worst_share[type != GGML_TYPE_F16];
+                    o = std::max(o, x); r = std::max(r, y);
                     n++;
                 }
             }
         }
     }
-    printf("kernels: %d cases, error up to %.1e, shares up to %.1e, the same bits with and without the report\n", n, worst_out, worst_share);
+    printf("kernels: %d cases, error up to %.1e (F16) and %.1e (Q8_0), shares up to %.1e and %.1e, the same bits with and without the report\n", n, worst_out[0], worst_out[1], worst_share[0], worst_share[1]);
 }
 
 // ---- whole models

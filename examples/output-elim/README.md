@@ -15,25 +15,26 @@ llama-output-elim model.gguf text.txt 64 [n_tokens] [n_threads] [skip_tokens]
 
 ## Results
 
-Qwen2.5-0.5B (vocabulary 151936, hidden size 896), Intel i5-8265U, 4 threads, median ms per token, English prose.
+Qwen2.5-0.5B (vocabulary 151936, hidden size 896), Intel i5-8265U, 4 threads, median ms per token, range over
+passages from the documentation of this project.
 
 | Format | N | Tokens | Winner kept | Top 10 kept | Probability dropped | All logits | Eliminated | No logits |
 |---|---|---|---|---|---|---|---|---|
-| Q4_K_M | 32  | 480 | 459 | 92%  | 14%  | 21.0-22.0 | 15.7-16.5 | 14.3-15.2 |
-| Q4_K_M | 64  | 960 | 958 | 99%  | 9%   | 18.3-22.0 | 13.8-16.9 | 12.2-15.1 |
-| Q4_K_M | 128 | 480 | 480 | 100% | 6%   | 21.8-22.0 | 17.5-17.8 | 14.8-15.0 |
-| Q8_0   | 64  | 256 | 254 | 99%  | 8%   | 24.4      | 19.5      | 17.5      |
-| F16    | 64  | 256 | 255 | 99%  | 8%   | 41.9-42.1 | 32.5      | 29.8      |
+| Q4_K_M | 32 | 480 | 450 | 85% | 15% | 21.3-22.1 | 15.9-16.4 | 14.6-15.4 |
+| Q4_K_M | 64 | 960 | 954 | 97% | 8% | 18.7-24.0 | 14.2-19.4 | 12.4-17.1 |
+| Q4_K_M | 128 | 480 | 480 | 100% | 6% | 21.4-22.3 | 17.1-18.0 | 14.7-15.6 |
+| Q8_0 | 64 | 160 | 159 | 97% | 11% | 24.2 | 19.3 | 17.3 |
+| F16 | 64 | 160 | 159 | 98% | 10% | 42.1 | 32.6 | 29.9 |
 
 The Q4_K_M file averages 6.3 bits per weight: most matrices of this model have rows of 896 weights, which do not fit the
 K formats, so llama-quantize falls back to Q5_0 and Q8_0.
 
-With N = 64 and Q4_K_M, generation is about 1.3x faster; an output layer that cost nothing would give about 1.47x.
-The same token as with all logits was chosen at 948 of 960 positions. In 10 of the 12 others the winner was still
+With N = 64 and Q4_K_M, generation is about 1.3x faster; an output layer that cost nothing would give about 1.45x.
+The same token as with all logits was chosen at 933 of 960 positions. In 21 of the 27 others the winner was still
 kept: the full path quantizes the hidden state and this one does not, which can swap two close tokens.
 
-Greedy generation of 128 tokens gave the same text as with all logits for two of three prompts; the third took another
-path after 247 bytes, at the same place for both cuts described here.
+32 complete replies of the instruction-tuned model, read blind: all 32 kept their meaning, 28 were the same word for word. The texts,
+the replies and the scores are in [llm-sampling-study](https://github.com/rhodium-org/llm-sampling-study).
 
 ## Critical response as the second cut
 
@@ -47,14 +48,14 @@ Q4_K_M, N = 64, 960 tokens, same setup as above:
 
 | Second cut | Exact logits, mean / median | Winner kept | Output layer, ms | Speedup |
 |---|---|---|---|---|
-| fixed      | 592 / 592 | 958 | 1.8 | 1.31x |
-| I = 100    | 77 / 35   | 905 | 2.5 | 1.25x |
-| I = 1000   | 245 / 100 | 945 | 2.7 | 1.25x |
-| I = 10000  | 474 / 221 | 955 | 2.6 | 1.25x |
-| I = 100000 | 626 / 345 | 957 | 2.7 | 1.24x |
+| fixed | 592 / 592 | 954 | 1.9 | 1.29x |
+| I = 100 | 122 / 45 | 906 | 2.2 | 1.25x |
+| I = 1000 | 366 / 147 | 937 | 2.4 | 1.25x |
+| I = 10000 | 691 / 342 | 951 | 2.5 | 1.24x |
+| I = 100000 | 911 / 529 | 957 | 2.6 | 1.24x |
 
-The dial works, but it is not faster than the fixed cut: exact logits cost little (77 or 626 of them differ by
-about 0.2 ms), and finding the leader across all threads costs more than it saves. The fixed cut stays the default.
+The dial works, but it is not faster than the fixed cut: exact logits cost little (122 or 911 of them differ by
+about 0.4 ms), and finding the leader across all threads costs more than it saves. The fixed cut stays the default.
 
 ## Limits
 

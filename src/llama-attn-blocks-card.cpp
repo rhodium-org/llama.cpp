@@ -80,6 +80,7 @@ void llama_attn_blocks_card::collect() {
 
 // tl: implements llama-fork/REQ-0009, llama-fork/REQ-0010, llama-fork/REQ-0021, llama-fork/REQ-0022
 void llama_attn_blocks_card::prepare(const llama_kv_cache_context * kv, bool use_rows) {
+    const int64_t t_start = ggml_time_us();
     if (pending) { collect(); }
     active = false;
     std::vector<llama_kv_chat> now;
@@ -124,7 +125,8 @@ void llama_attn_blocks_card::prepare(const llama_kv_cache_context * kv, bool use
     }
     // keep the length while it fits, a new one means a new graph. Lists that are much too long leave the kernels idle
     const int64_t n_need = need, n_chats = parts.size();
-    if (!(cur.version == version && cur.n_chats == n_chats && cur.n_pick >= n_need && cur.n_pick <= n_need + n_need/8 + N_PICK_PAD)) {
+    const bool keep = cur.version == version && cur.n_chats == n_chats && cur.n_pick >= n_need && cur.n_pick <= n_need + n_need/8 + N_PICK_PAD;
+    if (!keep) {
         cur = { (int64_t) GGML_PAD(n_need + n_need/32, N_PICK_PAD), n_chats, version };
     }
     size_t at = 0;
@@ -143,6 +145,7 @@ void llama_attn_blocks_card::prepare(const llama_kv_cache_context * kv, bool use
     }
     reports.assign(groups.size(), nullptr);
     active = true;
+    llama_attn_blocks::count_step(ggml_time_us() - t_start, !keep);
 }
 
 void llm_graph_input_attn_blocks::set_input(const llama_ubatch * /*ubatch*/) {

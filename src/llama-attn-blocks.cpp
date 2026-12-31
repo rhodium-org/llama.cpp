@@ -30,7 +30,7 @@ static constexpr float   KEEP     = llama_attn_blocks::KEEP;
 // share of the cells that were read, printed at exit with LLAMA_ATTN_BLOCKS_STATS
 // tl: implements llama-fork/REQ-0020
 static struct attn_blocks_stats {
-    std::atomic<int64_t> n_read{0}, n_all{0}, n_full{0}, n_op{0};
+    std::atomic<int64_t> n_read{0}, n_all{0}, n_full{0}, n_op{0}, n_step{0}, n_shape{0}, t_us{0};
     std::mutex mutex;
     std::map<std::string, int64_t> where; // device, how often
     const bool on = std::getenv("LLAMA_ATTN_BLOCKS_STATS") != nullptr;
@@ -39,8 +39,15 @@ static struct attn_blocks_stats {
         fprintf(stderr, "ATTN_BLOCKS read %.4f of the cells, %lld of %lld in full, on", (double) n_read/n_all, (long long) n_full, (long long) n_op);
         for (const auto & w : where) { fprintf(stderr, " %s", w.first.c_str()); }
         fprintf(stderr, "\n");
+        if (n_step > 0) { fprintf(stderr, "ATTN_BLOCKS choosing for the card took %.3f ms per token, %lld of %lld needed a new graph\n", 1e-3*t_us/n_step, (long long) n_shape, (long long) n_step); }
     }
 } stats;
+
+void llama_attn_blocks::count_step(int64_t t_us, bool new_shape) {
+    stats.t_us += t_us;
+    stats.n_step++;
+    stats.n_shape += new_shape;
+}
 
 void llama_attn_blocks::count(const char * device, int64_t n_read, int64_t n_all) {
     stats.n_read += n_read;
