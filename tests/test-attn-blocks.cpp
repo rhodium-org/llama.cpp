@@ -199,6 +199,15 @@ int main() {
         // tl: verifies llama-fork/REQ-0010
         follow(other, 0, true);
         assert(err(run(some[0], other, q, 1690, 2048, 4), exact(other, q, 1690)) < 1e-4);
+        // even if it has the same first and the same newest key, as the first layer gives for equal tokens in equal places
+        {
+            cache twin = other;
+            for (int64_t i : { 0, 1689 }) { std::copy_n(c.k.begin() + i*KV*c.row, KV*c.row, twin.k.begin() + i*KV*c.row); std::copy_n(c.fk.begin() + i*KV*D, KV*D, twin.fk.begin() + i*KV*D); }
+            run(some[1], c, q, 1689, 2048, 4);
+            run(some[1], c, q, 1690, 2048, 4);
+            follow(twin, 0, true);
+            assert(err(run(some[1], twin, q, 1691, 2048, 4), exact(twin, q, 1691)) < 1e-4);
+        }
         // and so is the same conversation after it was cut back
         run(some[0], other, q, 1691, 2048, 4);
         follow(other, 0, true);

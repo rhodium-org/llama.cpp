@@ -11,3 +11,5 @@ links:
   stamp: sha256:0022f22b0cfa7f3e7b1ea5d720486c45e0dcd1d9764a4b7417eefb1012f4fe4d
 attrs:
   origin: ai
+  method: automated
+reviewed: sha256:7745141dfa0a6a906b362408ba4c2c4cd6db3a628089b4182aa10bb150a0ca90

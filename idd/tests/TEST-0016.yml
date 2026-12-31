@@ -10,3 +10,4 @@ links:
   stamp: sha256:eee685c958be5ca9512d2d7cf0372fd25b2c2f97c639b97ed206e7b305a341c3
 attrs:
   origin: ai
+  method: manual

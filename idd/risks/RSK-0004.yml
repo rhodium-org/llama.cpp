@@ -2,8 +2,8 @@ uid: RSK-0004
 type: risk
 status: proposed
 title: A gain is measured against a weak rival
-text: Sampling looked 2.5 times faster on a graphics card until the exact method
-  was written as well.
+text: Sampling looked 2.5 times faster on a graphics card until it was compared with
+  better exact code and with the engine.
 normative: true
 attrs:
   origin: ai

@@ -3,7 +3,7 @@ type: requirement
 status: proposed
 title: Start afresh when a conversation is not continued
 text: The first token after another chat, a cut or a shift is computed from everything,
-  and nothing remembered survives it.
+  also when the other chat has the same first and last tokens and the expected length.
 normative: true
 links:
 - target: RSK-0003

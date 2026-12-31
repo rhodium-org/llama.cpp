@@ -3,7 +3,8 @@ type: requirement
 status: proposed
 title: Read a chosen share of the past in random blocks
 text: --attn-blocks SHARE reads blocks of 32 neighbouring tokens, the same for all
-  heads that share them, about SHARE of the past in all.
+  heads that share them, about SHARE of the past in all. Below about 300 tokens everything
+  is read.
 normative: true
 links:
 - target: INT-0001

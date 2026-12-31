@@ -29,7 +29,7 @@ struct llama_attn_blocks {
         const llama_attn_blocks * self = nullptr;
         float    scale = 0.0f;
         int64_t  n_vis = 0;                    // cells the last token saw
-        uint32_t print = 0;                    // fingerprint of the first and the newest key it saw
+        uint32_t print = 0;                    // fingerprint of the keys it saw
         std::vector<float> mem;                // [head][block] share of the attention when the block was last read
         int64_t  n_mem = 0;                    // blocks per head in mem
         std::vector<std::vector<pick>> picks;  // [key head] blocks of the current token

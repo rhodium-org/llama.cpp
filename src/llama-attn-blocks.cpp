@@ -268,13 +268,15 @@ struct cells {
         }
     }
 
-    // fingerprint of the first key and of key i
+    // fingerprint of the keys up to i: the newest 16 and 16 spread over the rest. One or two would not do: in the first layer
+    // a key only depends on its token and its place, so other chats have equal ones
     uint32_t hash(int64_t i) const {
         uint32_t h = 2166136261u;
-        for (int64_t c : { (int64_t) 0, i }) {
+        for (int64_t j = 0; j < 32; ++j) {
+            const int64_t c = j < 16 ? i*j/16 : std::max<int64_t>(0, i - (j - 16));
             const int64_t r = rows ? std::max(rows[c], 0) : c;
             const uint8_t * p = (const uint8_t *) k->data + r*k->nb[1];
-            for (int j = 0; j < 64; ++j) { h = (h ^ p[j])*16777619u; }
+            for (int b = 0; b < 64; ++b) { h = (h ^ p[b])*16777619u; }
         }
         return h;
     }

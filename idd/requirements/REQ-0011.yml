@@ -2,7 +2,8 @@ uid: REQ-0011
 type: requirement
 status: proposed
 title: Give the same result for the same input
-text: Neither the number of threads nor a second run changes a reply.
+text: Neither the number of threads nor a second run over the same conversation changes
+  a reply.
 normative: true
 links:
 - target: INT-0003

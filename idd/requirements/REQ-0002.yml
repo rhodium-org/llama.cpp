@@ -2,8 +2,8 @@ uid: REQ-0002
 type: requirement
 status: proposed
 title: Mean it when an option is called exact
-text: Shared reads give the same bits as the normal path. Guided blocks with a share
-  of 1 differ from a double precision result by less than 0.0001.
+text: Shared reads give the same bits as the head-by-head path of this version. Guided
+  blocks with a share of 1 differ from a double precision result by less than 0.0001.
 normative: true
 links:
 - target: INT-0001

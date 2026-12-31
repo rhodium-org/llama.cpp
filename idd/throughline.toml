@@ -38,6 +38,8 @@ attrs.origin = { type = "enum", values = ["human", "ai", "hybrid"] }
 normative = false
 # who wrote it
 attrs.origin = { type = "enum", values = ["human", "ai", "hybrid"] }
+# covered by a link is not the same as covered by something that runs
+attrs.method = { type = "enum", values = ["automated", "manual"] }
 
 # A non_goal records deliberately-excluded scope — the object a human points at
 # to reject a category of proposed work. Passive by design: throughline surfaces
