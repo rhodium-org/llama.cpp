@@ -245,6 +245,11 @@ if (GGML_CPU AND (NOT WIN32 OR NOT BUILD_SHARED_LIBS))
     llama_test(test-attn-options LABEL "behavior"
         ARGS "${ATTN_MODEL_DIR}/llama-dense.gguf" "${ATTN_MODEL_DIR}/qwen3-dense.gguf")
     set_tests_properties(test-attn-options PROPERTIES FIXTURES_REQUIRED attn-models)
+    # long prompts read with a fixed amount of the past
+    llama_build(test-attn-read.cpp)
+    llama_test(test-attn-read LABEL "behavior"
+        ARGS "${ATTN_MODEL_DIR}/llama-dense.gguf" "${ATTN_MODEL_DIR}/qwen3-dense.gguf")
+    set_tests_properties(test-attn-read PROPERTIES FIXTURES_REQUIRED attn-models)
     # guided blocks on an NVIDIA card, also with a sliding window (gemma3), which they do not cover; says SKIPPED without a card
     llama_build(test-attn-blocks-cuda.cpp)
     llama_test(test-attn-blocks-cuda LABEL "behavior backend"

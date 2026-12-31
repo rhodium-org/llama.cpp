@@ -1,0 +1,17 @@
+uid: TEST-0024
+type: test
+status: proposed
+title: What a token sees while a long prompt is read
+text: 'tests/test-attn-read.cpp: the lists have the same length for every length
+  of the text, hold the start, the newest tokens and nothing twice, and every cell
+  counts once on average. Through whole models: no token sees a later one, two runs
+  are the same, the last batch looks at everything, and without the option nothing
+  changes.'
+normative: false
+links:
+- target: REQ-0023
+  type: verifies
+  stamp: sha256:3e02ff397cf6d1c3dea1477c54fe050fdf5d06510632a17842d7e4b9b6c238d1
+attrs:
+  method: automated
+  origin: ai
