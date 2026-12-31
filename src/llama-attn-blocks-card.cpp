@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <thread>
 
 static constexpr int64_t W = llama_attn_blocks::W;
 static_assert(W == GGML_FATTN_SHARE_ROWS, "the kernels report other blocks than are chosen here");
@@ -32,7 +33,7 @@ static const struct weight_tables {
 } tables;
 
 // tl: implements llama-fork/REQ-0022
-llama_attn_blocks_card::llama_attn_blocks_card(const llama_attn_blocks & rules, std::vector<ggml_backend_t> b, std::vector<int64_t> n_kv) : rules(rules), backends(std::move(b)) {
+llama_attn_blocks_card::llama_attn_blocks_card(const llama_attn_blocks & rules, std::vector<ggml_backend_t> b, std::vector<int64_t> n_kv, int n_threads) : rules(rules), n_threads(n_threads), backends(std::move(b)) {
     for (size_t il = 0; il < backends.size(); ++il) {
         if (!backends[il]) { continue; }
         if (n_head_kv == 0) { n_head_kv = n_kv[il]; }
@@ -73,28 +74,31 @@ void llama_attn_blocks_card::fetch() {
     pending = true;
 }
 
+// Splits n lists of blocks over some threads. All of it is done while the card waits, and starting a thread takes about 10 us
+template <typename F>
+void llama_attn_blocks_card::each_list(int64_t n_blocks, F f) const {
+    const int64_t n = lists.size(), nt = n_blocks < 20000 ? 1 : std::clamp<int64_t>(n_threads, 1, std::min<int64_t>(n, 4));
+    const auto part = [&](int64_t t) { for (int64_t i = n*t/nt; i < n*(t + 1)/nt; ++i) { f(lists[i], i); } };
+    std::vector<std::thread> threads;
+    for (int64_t t = 1; t < nt; ++t) { threads.emplace_back(part, t); }
+    part(0);
+    for (auto & t : threads) { t.join(); }
+}
+
 // remembers where the attention of the last step was
 // tl: implements llama-fork/REQ-0007, llama-fork/REQ-0022
 void llama_attn_blocks_card::collect() {
     pending = false;
-    for (size_t ig = 0; ig < groups.size(); ++ig) {
-        const auto & g = groups[ig];
-        if (!reports[ig]) { continue; }
-        for (size_t i = 0; i < g.layers.size(); ++i) {
-            for (size_t ic = 0; ic < parts.size(); ++ic) {
-                auto & c = chats[parts[ic].seq_id];
-                for (int64_t kv = 0; kv < n_head_kv; ++kv) {
-                    const size_t at = ((i*parts.size() + ic)*n_head_kv + kv)*cur.n_pick;
-                    float * mem = c.mem[g.layers[i]*n_head_kv + kv].data();
-                    for (int64_t j = 0; j < cur.n_pick && g.blocks[at + j] >= 0; ++j) {
-                        const float s = g.shares[at + j]*g.divide[at + j]; // the kernel counted the weight in
-                        float & y = mem[g.blocks[at + j]];
-                        y = std::max(s, parts[ic].known ? llama_attn_blocks::KEEP*y : 0.0f);
-                    }
-                }
-            }
+    each_list(lists.size()*cur.n_pick*4, [&](const list & l, int64_t) { // the memory is not read in order
+        const auto & g = groups[l.group];
+        if (!reports[l.group]) { return; }
+        const bool known = parts[l.chat].known;
+        for (size_t j = l.at; j < l.at + cur.n_pick && g.blocks[j] >= 0; ++j) {
+            const float s = g.shares[j]*g.divide[j]; // the kernel counted the weight in
+            float & y = (*l.mem)[g.blocks[j]];
+            y = std::max(s, known ? llama_attn_blocks::KEEP*y : 0.0f);
         }
-    }
+    });
 }
 
 // tl: implements llama-fork/REQ-0009, llama-fork/REQ-0010, llama-fork/REQ-0021, llama-fork/REQ-0022
@@ -108,6 +112,7 @@ void llama_attn_blocks_card::prepare(const llama_kv_cache_context * kv, bool use
     if (groups.empty()) { return; }
 
     parts.clear();
+    int64_t n_blocks = 0;
     for (const auto & n : now) {
         auto & c = chats[n.seq_id];
         const bool known = c.n_cells > 0 && c.pos + 1 == n.pos && c.n_cells + 1 == n.n_cells && c.n_edits == n.n_edits;
@@ -115,57 +120,66 @@ void llama_attn_blocks_card::prepare(const llama_kv_cache_context * kv, bool use
         c.pos = n.pos; c.n_cells = n.n_cells; c.n_edits = n.n_edits;
         parts.push_back({ n.seq_id, known });
     }
-
-    // choose for every layer, chat and key head, then see how long the lists have to be
-    static thread_local std::vector<std::vector<llama_attn_blocks::pick>> picks;
-    size_t n_lists = 0, need = 0;
-    for (const auto & g : groups) {
-        for (int il : g.layers) {
+    // one list for every layer, chat and key head
+    lists.clear();
+    for (size_t ig = 0; ig < groups.size(); ++ig) {
+        for (int il : groups[ig].layers) {
             for (size_t ic = 0; ic < parts.size(); ++ic) {
-                const int64_t n_cells = now[ic].n_cells, n_all = (n_cells + W - 1)/W, n_old = llama_attn_blocks::n_old(n_cells);
-                auto & c = chats[parts[ic].seq_id];
-                int64_t n_read = 0;
                 for (int64_t h = 0; h < n_head_kv; ++h) {
-                    auto & mem = c.mem[il*n_head_kv + h];
-                    const bool some = parts[ic].known && rules.share < 1.0f && n_old >= llama_attn_blocks::N_MIN;
-                    if ((int64_t) mem.size() < n_all) { mem.resize(n_all + 32, 0.0f); }
-                    if (n_lists == picks.size()) { picks.emplace_back(); }
-                    // changes with the token, a repeated run draws the same
-                    const uint32_t seed = (uint32_t) now[ic].pos*0x9E3779B1u + (uint32_t) (il*n_head_kv + h)*0x85EBCA6Bu + (uint32_t) now[ic].seq_id*0xC2B2AE35u;
-                    rules.choose(mem.data(), some ? n_old : 0, n_cells, seed, picks[n_lists]);
-                    need = std::max(need, picks[n_lists].size());
-                    n_read += picks[n_lists++].size();
+                    lists.push_back({ ig, ic, 0, il*n_head_kv + h, &chats[parts[ic].seq_id].mem[il*n_head_kv + h] });
+                    n_blocks += (now[ic].n_cells + W - 1)/W;
                 }
-                llama_attn_blocks::count(ggml_backend_name(g.backend), n_read, n_all*n_head_kv);
             }
         }
     }
+    if (picks.size() < lists.size()) { picks.resize(lists.size()); }
+    each_list(n_blocks, [&](const list & l, int64_t i) {
+        const auto & n = now[l.chat];
+        const int64_t n_all = (n.n_cells + W - 1)/W, n_old = llama_attn_blocks::n_old(n.n_cells);
+        const bool some = parts[l.chat].known && rules.share < 1.0f && n_old >= llama_attn_blocks::N_MIN;
+        if ((int64_t) l.mem->size() < n_all) { l.mem->resize(n_all + 32, 0.0f); }
+        // changes with the token, a repeated run draws the same
+        const uint32_t seed = (uint32_t) n.pos*0x9E3779B1u + (uint32_t) l.head*0x85EBCA6Bu + (uint32_t) n.seq_id*0xC2B2AE35u;
+        rules.choose(l.mem->data(), some ? n_old : 0, n.n_cells, seed, picks[i]);
+    });
+
     // keep the length while it fits, a new one means a new graph. Lists that are much too long leave the kernels idle
-    const int64_t n_need = need, n_chats = parts.size();
+    int64_t n_need = 0, n_picked = 0;
+    for (size_t i = 0; i < lists.size(); ++i) { n_need = std::max<int64_t>(n_need, picks[i].size()); n_picked += picks[i].size(); }
+    const int64_t n_chats = parts.size();
     const bool keep = cur.version == version && cur.n_chats == n_chats && cur.n_pick >= n_need && cur.n_pick <= n_need + n_need/8 + N_PICK_PAD;
     if (!keep) {
         cur = { (int64_t) GGML_PAD(n_need + n_need/32, N_PICK_PAD), n_chats, version };
     }
     size_t at = 0;
-    for (auto & g : groups) {
-        const size_t n = g.layers.size()*n_chats*n_head_kv;
-        g.blocks.assign(n*cur.n_pick, -1);
-        g.log_weights.assign(n*cur.n_pick, 0.0f);
-        g.divide.assign(n*cur.n_pick, 1.0f);
-        for (size_t i = 0; i < n; ++i, ++at) {
-            for (size_t j = 0; j < picks[at].size(); ++j) {
-                const auto & p = picks[at][j];
-                g.blocks[i*cur.n_pick + j] = p.block;
-                if (p.weight > 1.0f) {
-                    const int w = tables.index(p.weight);
-                    g.log_weights[i*cur.n_pick + j] = (float) w/weight_tables::STEPS;
-                    g.divide[i*cur.n_pick + j] = tables.inverse[w];
-                }
-            }
-        }
+    for (size_t i = 0; i < lists.size(); ++i) {
+        at = i > 0 && lists[i].group == lists[i - 1].group ? at + cur.n_pick : 0;
+        lists[i].at = at;
     }
+    for (auto & g : groups) {
+        const size_t n = g.layers.size()*n_chats*n_head_kv*cur.n_pick;
+        g.blocks.resize(n); g.log_weights.resize(n); g.divide.resize(n);
+    }
+    each_list(n_picked*4, [&](const list & l, int64_t i) {
+        auto & g = groups[l.group];
+        size_t j = l.at;
+        for (const auto & p : picks[i]) {
+            const int w = p.weight > 1.0f ? tables.index(p.weight) : 0;
+            g.blocks[j]      = p.block;
+            g.log_weights[j] = (float) w/weight_tables::STEPS;
+            g.divide[j]      = tables.inverse[w];
+            j++;
+        }
+        for (; j < l.at + cur.n_pick; ++j) { g.blocks[j] = -1; g.log_weights[j] = 0.0f; g.divide[j] = 1.0f; }
+    });
     reports.assign(groups.size(), nullptr);
     active = true;
+
+    for (size_t i = 0; i < lists.size(); i += n_head_kv) {
+        int64_t n_read = 0;
+        for (int64_t h = 0; h < n_head_kv; ++h) { n_read += picks[i + h].size(); }
+        llama_attn_blocks::count(ggml_backend_name(groups[lists[i].group].backend), n_read, (now[lists[i].chat].n_cells + W - 1)/W*n_head_kv);
+    }
     llama_attn_blocks::count_step(ggml_time_us() - t_start, !keep);
 }
 

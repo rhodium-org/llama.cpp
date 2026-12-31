@@ -1,54 +1,85 @@
 # llama.cpp/examples/attn-cut
 
-Experimental, CPU. In a long conversation most past tokens get almost none of the attention of a head, but their values are
-read anyway. `--attn-cut SHARE` still scores all keys, then reads only the values with at least this share of the head's
-attention. With `--attn-cut-sample` the tokens below the cut are not dropped but sampled: each is kept with probability
-`weight/SHARE` and counted with the weight `SHARE`, so the expected sum stays the same. Attention weights are positive and add
-up to one, so the sum does not suffer from the cancelling that makes sampling the weights of a layer useless.
+Experimental. In a long chat a model spends most of its time looking back at earlier tokens. This branch has three ways to do that
+faster while it writes a reply. Reading a prompt is not changed by any of them.
 
-This tool reads each long conversation once and continues it with several configurations from the same state:
+| Option | What it does | Result | Where |
+|---|---|---|---|
+| (always on) | Query heads that share keys and values read them once instead of once each | exact | CPU |
+| `--attn-blocks SHARE` | Reads only a share of the past, in guided random blocks of 32 tokens | approximate below 1 | CPU, NVIDIA cards |
+| `--attn-cut SHARE` | Scores every key, but reads only the values that matter | approximate | CPU |
+
+**Recommended: `--attn-blocks 0.25`.** The other two are older or simpler steps on the way there.
+
+## Guided blocks
+
+Every block of 32 tokens remembers how much attention it got when it was last read. For each new token the first block, the newest
+tokens and every block that lately held at least 5% of a head's attention are read for certain, with the block after it. The rest is
+drawn at random: likely if a block held some attention, with a small chance otherwise. A drawn block counts 1/probability, so the
+expected result stays that of the full attention. A share of 1 reads everything.
+
+Every chat has a memory of its own, so chats may take turns or be computed together, as in `llama-server`. The first token after a cut,
+a shift, a restored state or another text is computed from everything. Chats of fewer than about 300 tokens are always read in full.
+
+On a card the engine's own CUDA attention reads the blocks; they are chosen on the processor, once per token for all layers.
+
+### Speed
+
+Qwen2.5-1.5B-Instruct, ms per generated token, everything included, two rounds. 60000 and 120000 tokens are for speed only: the model was
+trained for 32768, and there the same chat was put into the memory two and four times.
+
+Laptop (Intel i5-8265U, 4 threads, 4-bit feed-forward weights, the rest Q8_0):
+
+@@LAPTOP@@
+
+A token in an empty chat takes about 50 ms, so short chats gain little. `GGML_CPU_FA_GQA=0` switches the shared reads off.
+
+RTX 2060 with the whole model on the card (Q4_K_M):
+
+@@CARD@@
+
+### Replies
+
+26 chats of 2700 to 30000 tokens, complete replies, read by two AI readers who did not know which was which. The yardstick is the exact
+attention with another number of threads, which changes only the rounding and still the wording of most replies.
+
+| Attention | Same next token | 16 chats, facts of 57 | Quality 0-2 | 4 longest, facts of 18 | Quality | 6 questions on a whole document, points of 31 | Quality |
+|---|---|---|---|---|---|---|---|
+| exact, other rounding | 97.5% | 51 | 1.38 | 15 | 1.12 | 22 | 1.33 |
+| blocks, 25% | 95.9% | 52 | 1.50 | 15 | 1.00 | 25.5 | 1.33 |
+| blocks, 12.5% | 93.3% | 50 | 1.44 | 14 | 0.62 | 22 | 0.58 |
+| 0.1% cut, sampled | 97.5% | 51 | 1.44 | 15 | 0.88 | 23 | 1.50 |
+
+So a quarter answers as well as other rounding does. An eighth is enough for questions about single facts, not for questions about a whole
+document.
+
+## The cut
+
+`--attn-cut SHARE` drops every value with less than this share of the head's attention. With `--attn-cut-sample` such a value is kept with
+probability `weight/SHARE` and counted with the weight `SHARE`, so the expected sum stays the same. Attention weights are positive and add
+up to one, so the sum does not suffer from the cancelling that makes sampling the weights of a layer useless. All keys are still scored, so
+the time grows with the chat, only more slowly, and with shared reads the exact attention is about as fast. It takes one chat at a time.
+
+## The tool
+
+Reads each long chat once and continues it with several configurations from the same state:
 
 ```sh
-llama-attn-cut model.gguf tokens.txt f16 100 exact 0.001 0.001s    # s = sampled; tokens.txt: count, then token ids
+llama-attn-cut model.gguf tokens.txt f16 100 exact b0.25 b0.125 0.001s t3    # tokens.txt: count, then token ids
 ```
 
-## Results
-
-Qwen2.5-1.5B-Instruct (4-bit feed-forward weights, the rest Q8_0), Intel i5-8265U, 4 threads. Median ms per generated token,
-range of two rounds:
-
-| KV cache | Tokens before | Exact | 0.001 sampled | 0.0001 sampled |
-|---|---|---|---|---|
-| F16  | 5126 | 105.2-105.5 | 66.7      | 71.1-71.2 |
-| F16  | 6833 | 127.4-135.0 | 73.3-75.8 | 78.3-82.2 |
-| Q8_0 | 5126 | 98.0-104.1  | 64.0      | 67.9-76.6 |
-| Q8_0 | 6833 | 113.6-113.7 | 68.7-68.9 | 72.0-72.6 |
-
-A token in an empty context takes about 50 ms, so short conversations gain little.
-
-16 conversations of 5100 to 7400 tokens. The last question needs facts from the first message (57 in all), with long documents
-in between. Complete replies, cut at 100 tokens, read blind against those of the exact attention by one AI reader:
-
-| F16 cache | Same token | Meaning same / differs / broken | Facts recalled | Quality (0-2) |
-|---|---|---|---|---|
-| exact           | -     | 16 / 0 / 0 | 53 of 57 | 1.56 |
-| 0.0001 dropped  | 95.7% | 12 / 2 / 2 | 50 | 1.44 |
-| 0.0001 sampled  | 96.3% | 13 / 2 / 1 | 53 | 1.56 |
-| 0.001 dropped   | 94.7% | 12 / 2 / 2 | 50 | 1.31 |
-| 0.001 sampled   | 96.8% | 13 / 2 / 1 | 52 | 1.62 |
-
-For scale: the exact attention with a Q8_0 instead of an F16 cache changed the meaning of 2 of 8 replies. The differences
-between sampling and dropping all point the same way but are too small for 16 conversations to prove. In an earlier reading of
-8 conversations the larger cuts lost facts: 25 (0.01 sampled), 22 (0.01 dropped) and 19 (0.05 sampled) of 27.
+`b` = blocks, a number = cut, `s` = sampled, `t3` = exact with 3 threads, `noflash` = exact without flash attention. Environment: `NGL` puts
+the model on a card, `STATE` keeps what was read, `REPEAT` makes a chat longer for timing; the top of `attn-cut.cpp` explains them.
+`LLAMA_ATTN_BLOCKS_STATS=1` prints how much was read, and on which device.
 
 ## Limits
 
-- All keys are still scored, so the time still grows with the conversation, only more slowly.
-- Single new tokens on the CPU only. Prompts are read with the exact attention. With layers on a GPU leave it off.
-- The exact attention of the CPU backend, which the times above are compared with, reads the keys and values again for every query head,
-  also where 6 heads share them. An exact version that reads them once for all 6 was much faster on a GPU (../shader-bench); on the CPU it
-  is untested, and the gain of the cut over it would be smaller.
-- F16 and Q8_0 caches, head sizes that are a multiple of 32. Everything else keeps the normal attention.
-- One model and one CPU.
+- One small model. Quality was read only up to 30000 tokens, and there on four chats.
+- Single new tokens, F16 and Q8_0 memory; on a card any memory type with a kernel for it, the same for keys and values. Sliding windows are
+  left alone on a card. Everything not covered keeps the normal attention, and the log says so once.
+- On a card with separate memories per chat (not the default), a chat is read in full after a shift until the hole is filled.
+- NVIDIA Turing and newer. Tested on one card, an RTX 2060. Other cards keep the normal attention.
 
-The GPU version is in [shader-bench](../shader-bench).
+The shared-read kernel comes from [xerootg/llama.cpp#12](https://github.com/xerootg/llama.cpp/pull/12). Every experiment, text, reply and
+score is in [llm-sampling-study](https://github.com/rhodium-org/llm-sampling-study); why each part exists and how it is tested is in the graph
+in [idd](../../idd).

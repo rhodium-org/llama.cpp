@@ -620,7 +620,7 @@ llama_context::llama_context(
                 n_head_kv[il] = hparams.n_head_kv(il);
             }
             if (any) {
-                attn_blocks->card = std::make_unique<llama_attn_blocks_card>(*attn_blocks, std::move(cards), std::move(n_head_kv));
+                attn_blocks->card = std::make_unique<llama_attn_blocks_card>(*attn_blocks, std::move(cards), std::move(n_head_kv), cparams.n_threads);
             }
         }
 

@@ -14,8 +14,8 @@ class llama_kv_cache_context;
 // log(1/probability). The kernels also report where the attention went. Blocks are chosen here, once per token for all layers, and
 // what is remembered comes back with the logits, so nothing crosses the bus for single layers.
 struct llama_attn_blocks_card {
-    // backends: of the layers whose keys and values are on a card this works on, nullptr for the others
-    llama_attn_blocks_card(const llama_attn_blocks & rules, std::vector<ggml_backend_t> backends, std::vector<int64_t> n_head_kv);
+    // backends: of the layers whose keys and values are on a card this works on, nullptr for the others. n_threads: for choosing
+    llama_attn_blocks_card(const llama_attn_blocks & rules, std::vector<ggml_backend_t> backends, std::vector<int64_t> n_head_kv, int n_threads);
     ~llama_attn_blocks_card();
 
     // before the graph of a step is built or used again: takes in what the last step reported and chooses the blocks of this one
@@ -63,12 +63,20 @@ private:
     };
 
     const llama_attn_blocks & rules;
+    const int n_threads;
     std::vector<ggml_backend_t> backends; // [layer]
     std::map<llama_seq_id, chat> chats;
 
     // the current step
     struct part { llama_seq_id seq_id; bool known; };
     std::vector<part> parts; // [chat of this step]
+    struct list {
+        size_t  group, chat, at; // at: where it starts in the arrays of its group
+        int64_t head;            // layer*n_head_kv + key head
+        std::vector<float> * mem;
+    };
+    std::vector<list> lists;
+    std::vector<std::vector<llama_attn_blocks::pick>> picks; // [list]
     shape cur;
     bool  active  = false;
     bool  pending = false;
@@ -77,6 +85,7 @@ private:
 
     void regroup();
     void collect();
+    template <typename F> void each_list(int64_t n_blocks, F f) const;
 };
 
 class llm_graph_input_attn_blocks : public llm_graph_input_i {
