@@ -1,0 +1,50 @@
+#pragma once
+
+#include "llama-graph.h"
+
+#include <memory>
+#include <vector>
+
+class llama_kv_cache_context;
+
+// Reading a long prompt at a cost per token that does not grow with its length. Every token looks at
+//   the first FIRST tokens,
+//   the NEWEST tokens before its batch and its batch,
+//   far tokens from in between, in random blocks of W. Every doubling of the distance gets the same number of blocks, so the picks get
+//   thinner the further back they are. A block counts 1/probability, which keeps the expected result that of the full attention.
+// Every layer draws its own blocks. The batch that asks for output, which holds the end of the prompt, looks at everything.
+struct llama_attn_read {
+    static constexpr int64_t FIRST = 256, NEWEST = 1024, W = 32;
+
+    int32_t far = -1; // negative = off
+
+    // length of the lists for a batch, 0 = the normal attention is wanted
+    int64_t n_list(int64_t n_cells, int64_t n_tokens, int64_t n_outputs) const;
+    // indices into the n_cells cells of the chat in the order of their positions, -1 = padding, and what to add to the scores
+    void choose(int64_t n_cells, int64_t n_tokens, uint32_t seed, std::vector<int32_t> & cells, std::vector<float> & log_weights) const;
+};
+
+class llm_graph_input_attn_read : public llm_graph_input_i {
+public:
+    llm_graph_input_attn_read(const llama_attn_read & read, const llama_kv_cache_context * kv, ggml_context * ctx, const llama_ubatch & ubatch, int64_t n_list, int64_t n_layer);
+
+    void set_input(const llama_ubatch * ubatch) override;
+    bool can_reuse(const llm_graph_params & params) override;
+
+    // of a layer: rows I32 [n_list, 1], mask F16 [n_list, n_tokens, 1, 1]
+    ggml_tensor * get_rows(ggml_context * ctx, int il) const;
+    ggml_tensor * get_mask(ggml_context * ctx, int il) const;
+
+    // false: this batch is read with the normal attention
+    bool is_active() const { return n_list > 0; }
+
+    // nullptr: not wanted, or not for this kind of memory
+    static std::unique_ptr<llm_graph_input_attn_read> make(const llm_graph_context & g);
+
+private:
+    const llama_attn_read & read;
+    const llama_kv_cache_context * kv;
+    const int64_t n_list, n_tokens;
+    ggml_tensor * rows = nullptr; // I32 [n_list, n_layer]
+    ggml_tensor * mask = nullptr; // F16 [n_list, n_tokens, n_layer]
+};

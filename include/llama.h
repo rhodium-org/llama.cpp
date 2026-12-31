@@ -426,6 +426,8 @@ extern "C" {
                                // weight of a head, negative = off [EXPERIMENTAL]
         float   attn_blocks;           // one new token, on the CPU or an NVIDIA card: read this share (0..1] of the past in random blocks, guided by where the
                                // attention was before, 1 = read everything, exact, negative = off [EXPERIMENTAL]
+        int32_t read_far;              // while a long prompt is read, every token looks at the first 256 tokens, the newest 1024 and this many
+                               // from in between in random blocks, thinner the further back, negative = at everything [EXPERIMENTAL]
 
         // Abort callback
         // if it returns true, execution of llama_decode() will be aborted

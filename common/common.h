@@ -623,6 +623,7 @@ struct common_params {
     float   ffn_coarse     = -1.0f; // share of the inputs corrected with 2-bit feed-forward weights, negative = off
     float   attn_cut       = -1.0f; // read only the values with at least this share of the attention, negative = off
     bool    attn_cut_sample = false; // sample the values below attn_cut instead of dropping them
+    int32_t read_far       = -1;    // tokens from the middle of a long prompt that a token looks at while it is read, negative = all
     float   attn_blocks    = -1.0f; // read this share of the past in random blocks, 1 = exact, negative = off
     bool no_op_offload     = false; // globally disable offload host tensor operations to device
     bool no_extra_bufts    = false; // disable extra buffer types (used for weight repacking)

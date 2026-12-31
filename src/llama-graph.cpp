@@ -4,6 +4,7 @@
 #include "llama-attn-blocks.h"
 #include "llama-attn-blocks-card.h"
 #include "llama-attn-cut.h"
+#include "llama-attn-read.h"
 #include "llama-ffn-coarse.h"
 #include "llama-impl.h"
 #include "llama-model.h"
@@ -3534,6 +3535,19 @@ ggml_tensor * llm_graph_context::build_attn_mha(
             cut = ggml_reshape_2d(ctx0, cut, cut->ne[0]*cut->ne[1], cut->ne[2]*cut->ne[3]);
             ggml_build_forward_expand(gf, cut);
             return cut;
+        }
+
+        // long prompts with a list of cells for every layer
+        if (cparams.attn_read && kv_rows && kv_rows->ne[1] == 1 && !bias && !v_trans && strcmp(kv_rows->name, "attn_inp_kv_rows") == 0) {
+            if (!inp_attn_read) {
+                if (auto inp = llm_graph_input_attn_read::make(*this)) {
+                    inp_attn_read = (llm_graph_input_attn_read *) res->add_input(std::move(inp));
+                }
+            }
+            if (inp_attn_read && inp_attn_read->is_active()) {
+                kv_rows = inp_attn_read->get_rows(ctx0, il);
+                kq_mask = inp_attn_read->get_mask(ctx0, il);
+            }
         }
 
         if (kv_rows) {

@@ -1570,6 +1570,30 @@ bool llama_kv_cache::get_chats(const llama_ubatch & ubatch, const slot_info & si
     return true;
 }
 
+// tl: implements llama-fork/REQ-0023
+bool llama_kv_cache::get_chat_rows(const llama_ubatch & ubatch, std::vector<int32_t> & rows) const {
+    rows.clear();
+    if (other || n_swa != 0 || n_stream != 1 || ubatch.n_tokens == 0) {
+        return false;
+    }
+    const llama_seq_id seq_id = ubatch.seq_id[0][0];
+    for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
+        if (ubatch.n_seq_id[i] != 1 || ubatch.seq_id[i][0] != seq_id || ubatch.pos[i] != ubatch.pos[0] + (llama_pos) i) {
+            return false;
+        }
+    }
+    const auto & cells = v_cells[0];
+    const uint32_t n = cells.seq_n_cells(seq_id);
+    if (n < ubatch.n_tokens || cells.seq_pos_max(seq_id) != ubatch.pos[ubatch.n_tokens - 1]) {
+        return false;
+    }
+    rows.resize(n);
+    std::vector<llama_kv_rows_slice> slices(1);
+    slices[0].seq_ids = { seq_id };
+    cells.get_seq_cells(slices, rows.data(), n);
+    return true;
+}
+
 uint32_t llama_kv_cache::get_n_kv_rows(const llama_ubatch & ubatch) const {
     if (n_stream != 1) {
         return 0;
@@ -3401,6 +3425,11 @@ uint32_t llama_kv_cache_context::get_n_kv() const {
 
 uint32_t llama_kv_cache_context::get_n_kv_rows() const {
     return n_kv_rows;
+}
+
+bool llama_kv_cache_context::get_chat_rows(std::vector<int32_t> & rows) const {
+    rows.clear();
+    return !ubatches.empty() && kv->get_chat_rows(ubatches[i_cur], rows);
 }
 
 bool llama_kv_cache_context::get_chats(bool use_rows, std::vector<llama_kv_chat> & res) const {

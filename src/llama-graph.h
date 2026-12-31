@@ -1149,6 +1149,7 @@ struct llm_graph_amax_src1 {
 };
 
 class llm_graph_input_attn_blocks;
+class llm_graph_input_attn_read;
 
 struct llm_graph_context {
     const llama_model & model;
@@ -1217,7 +1218,9 @@ struct llm_graph_context {
     ggml_context * ctx0 = nullptr;
     ggml_cgraph  * gf   = nullptr;
 
-    mutable llm_graph_input_attn_blocks * inp_attn_blocks = nullptr; // made by the first attention, see build_attn_mha
+    // made by the first attention, see build_attn_mha
+    mutable llm_graph_input_attn_blocks * inp_attn_blocks = nullptr;
+    mutable llm_graph_input_attn_read   * inp_attn_read   = nullptr;
 
     llm_graph_context(const llm_graph_params & params);
     virtual ~llm_graph_context() = default;

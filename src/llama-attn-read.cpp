@@ -1,0 +1,108 @@
+#include "llama-attn-read.h"
+
+#include "llama-attn-blocks.h"
+#include "llama-cparams.h"
+#include "llama-kv-cache.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+static constexpr int64_t FIRST = llama_attn_read::FIRST, NEWEST = llama_attn_read::NEWEST, W = llama_attn_read::W;
+static constexpr int64_t PAD = 256; // the kernels want lists of whole 256 rows
+
+// tl: implements llama-fork/REQ-0023
+int64_t llama_attn_read::n_list(int64_t n_cells, int64_t n_tokens, int64_t n_outputs) const {
+    const int64_t n = GGML_PAD(FIRST + far + NEWEST + W + n_tokens, PAD);
+    // nothing to gain below twice that
+    return far < 0 || n_outputs > 0 || n_tokens < 2 || n_cells < 2*n ? 0 : n;
+}
+
+// tl: implements llama-fork/REQ-0023
+void llama_attn_read::choose(int64_t n_cells, int64_t n_tokens, uint32_t seed, std::vector<int32_t> & cells, std::vector<float> & log_weights) const {
+    cells.clear();
+    log_weights.clear();
+    const int64_t n_far = (n_cells - n_tokens - NEWEST - FIRST)/W, newest = FIRST + n_far*W; // blocks in between, first of the newest cells
+    const auto add = [&](int64_t from, int64_t to, float lw) { for (int64_t i = from; i < to; ++i) { cells.push_back(i); log_weights.push_back(lw); } };
+    add(0, FIRST, 0.0f);
+    if (far > 0) {
+        // distance of a block to the newest cells in units of NEWEST: below 1, 1 to 2, 2 to 4, ... each of these gets the same chance
+        static thread_local std::vector<float> u;
+        static thread_local std::vector<llama_attn_blocks::pick> picks;
+        const auto octave = [&](int64_t b) { const int64_t d = (n_far - 1 - b)*W/NEWEST; int o = 0; while (d >> o) { ++o; } return o; };
+        int64_t count[64] = {};
+        for (int64_t b = 0; b < n_far; ++b) { count[octave(b)]++; }
+        u.assign(n_far + 1, 0.0f); // draw always takes the first block, so there is one more that means nothing
+        for (int64_t b = 0; b < n_far; ++b) { u[b + 1] = 1.0f/count[octave(b)]; }
+        llama_attn_blocks::draw(u, far/W, seed, picks);
+        for (const auto & p : picks) {
+            if (p.block == 0 || (int64_t) cells.size() + W > FIRST + far) { continue; }
+            add(FIRST + (p.block - 1)*W, FIRST + p.block*W, std::log(p.weight));
+        }
+    }
+    add(newest, n_cells, 0.0f);
+}
+
+llm_graph_input_attn_read::llm_graph_input_attn_read(const llama_attn_read & read, const llama_kv_cache_context * kv, ggml_context * ctx, const llama_ubatch & ubatch, int64_t n_list, int64_t n_layer) :
+    read(read), kv(kv), n_list(n_list), n_tokens(ubatch.n_tokens) {
+    if (n_list == 0) { return; }
+    rows = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, n_list, n_layer);
+    mask = ggml_new_tensor_3d(ctx, GGML_TYPE_F16, n_list, n_tokens, n_layer);
+    ggml_set_input(rows);
+    ggml_set_input(mask);
+    ggml_set_name(rows, "attn_inp_read_rows");
+    ggml_set_name(mask, "attn_inp_read_mask");
+}
+
+static int64_t list_length(const llama_attn_read & read, const llama_kv_cache_context * kv, const llama_ubatch & ubatch, int64_t n_outputs, std::vector<int32_t> & cells) {
+    if (read.far < 0 || !kv || ubatch.n_tokens < 2 || n_outputs > 0 || !kv->get_chat_rows(cells)) { return 0; }
+    return read.n_list(cells.size(), ubatch.n_tokens, n_outputs);
+}
+
+std::unique_ptr<llm_graph_input_attn_read> llm_graph_input_attn_read::make(const llm_graph_context & g) {
+    if (!g.cparams.attn_read || g.is_reserve || !g.cparams.fused_kv_rows || !g.cparams.kv_unified) { return nullptr; }
+    const auto * kv = dynamic_cast<const llama_kv_cache_context *>(g.mctx);
+    std::vector<int32_t> cells;
+    const int64_t n = list_length(*g.cparams.attn_read, kv, g.ubatch, g.n_outputs, cells);
+    return kv ? std::make_unique<llm_graph_input_attn_read>(*g.cparams.attn_read, kv, g.ctx0, g.ubatch, n, g.n_layer) : nullptr;
+}
+
+void llm_graph_input_attn_read::set_input(const llama_ubatch * ubatch) {
+    if (!is_active() || !rows->buffer || !mask->buffer) { return; }
+    GGML_ASSERT(ggml_backend_buffer_is_host(rows->buffer) && ggml_backend_buffer_is_host(mask->buffer));
+    std::vector<int32_t> all, cells;
+    std::vector<float> lw;
+    GGML_ASSERT(kv->get_chat_rows(all));
+    const int64_t n_cells = all.size();
+    const ggml_fp16_t hidden = ggml_fp32_to_fp16(-INFINITY);
+    std::vector<ggml_fp16_t> line(n_list);
+    for (int64_t il = 0; il < rows->ne[1]; ++il) {
+        read.choose(n_cells, n_tokens, (uint32_t) ubatch->pos[0]*0x9E3779B1u + (uint32_t) il*0x85EBCA6Bu, cells, lw);
+        GGML_ASSERT((int64_t) cells.size() <= n_list);
+        int32_t * r = (int32_t *) rows->data + il*n_list;
+        for (int64_t i = 0; i < n_list; ++i) { r[i] = i < (int64_t) cells.size() ? all[cells[i]] : -1; }
+        std::fill(line.begin(), line.end(), hidden);
+        for (size_t i = 0; i < cells.size(); ++i) { line[i] = ggml_fp32_to_fp16(lw[i]); }
+        // the tokens of the batch are the last cells, in order: token t does not see those after it
+        for (int64_t t = 0; t < n_tokens; ++t) {
+            ggml_fp16_t * m = (ggml_fp16_t *) mask->data + (il*n_tokens + t)*n_list;
+            const int64_t n_seen = cells.size() - (n_tokens - 1 - t);
+            memcpy(m, line.data(), n_seen*sizeof(ggml_fp16_t));
+            std::fill(m + n_seen, m + n_list, hidden);
+        }
+    }
+}
+
+bool llm_graph_input_attn_read::can_reuse(const llm_graph_params & params) {
+    kv = dynamic_cast<const llama_kv_cache_context *>(params.mctx);
+    std::vector<int32_t> cells;
+    return n_tokens == params.ubatch.n_tokens && list_length(read, kv, params.ubatch, params.n_outputs, cells) == n_list;
+}
+
+ggml_tensor * llm_graph_input_attn_read::get_rows(ggml_context * ctx, int il) const {
+    return ggml_view_2d(ctx, rows, n_list, 1, rows->nb[1], il*rows->nb[1]);
+}
+
+ggml_tensor * llm_graph_input_attn_read::get_mask(ggml_context * ctx, int il) const {
+    return ggml_view_4d(ctx, mask, n_list, n_tokens, 1, 1, mask->nb[1], mask->nb[2], mask->nb[2], il*mask->nb[2]);
+}

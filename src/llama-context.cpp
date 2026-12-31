@@ -3,6 +3,7 @@
 #include "llama-attn-blocks.h"
 #include "llama-attn-blocks-card.h"
 #include "llama-attn-cut.h"
+#include "llama-attn-read.h"
 
 #include "ggml.h"
 #include "llama-arch.h"
@@ -437,6 +438,12 @@ llama_context::llama_context(
         attn_blocks = std::make_unique<llama_attn_blocks>();
         attn_blocks->share  = params.attn_blocks;
         cparams.attn_blocks = attn_blocks.get();
+    }
+
+    if (params.read_far >= 0) {
+        attn_read = std::make_unique<llama_attn_read>();
+        attn_read->far = params.read_far;
+        cparams.attn_read = attn_read.get();
     }
 
     if (params.n_output_elim > 0 && model.output != nullptr) {
@@ -5497,6 +5504,7 @@ llama_context_params llama_context_default_params() {
         /*.ffn_coarse                  =*/ -1.0f,
         /*.attn_cut                    =*/ -1.0f,
         /*.attn_blocks                 =*/ -1.0f,
+        /*.read_far                    =*/ -1,
         /*.abort_callback              =*/ nullptr,
         /*.abort_callback_data         =*/ nullptr,
         /*.embeddings                  =*/ false,

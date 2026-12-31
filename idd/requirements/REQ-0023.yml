@@ -1,0 +1,32 @@
+uid: REQ-0023
+type: requirement
+status: proposed
+title: Read long prompts at a cost per token that does not grow
+text: 'An option lets the engine read a long prompt with a fixed amount of the past
+  for each token: the first tokens, the newest ones, and random blocks from in between,
+  spread over doublings of the distance and counted one over their probability. The
+  last batch, the one that asks for output, looks at everything. Off unless asked
+  for. Reading 30000 tokens on the laptop takes at most half the time, and complete
+  replies after reading this way are judged on meaning beside replies that differ
+  in rounding only, because what is misread stays in the memory for the rest of the
+  chat.'
+rationale: Asked for by the owner, who also proposed the butterfly. 30000 tokens
+  take the laptop about 20 minutes to read, 70% of it for attention, whose cost is
+  the square of the length. A fixed share would stay quadratic. On recorded attention
+  86 to 89% falls on the first 256 and the newest 1024 tokens; a fixed butterfly
+  misses most of the rest, random blocks from every doubling of the distance come
+  close to the best possible choice. Summaries of far blocks did not improve on that.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+- target: REQ-0012
+  type: derives_from
+  stamp: sha256:37fd0869d6ab0b7f78d7425a5c70fa5f0417ed8670055a4ce18e963fcd0ba1b5
+- target: RSK-0002
+  type: mitigates
+  stamp: sha256:f510adf1f60b8f995cfd2dcdb30f1c4dbbddc6f3a42689fffbb22f5eeae204b8
+attrs:
+  priority: must
+  origin: hybrid

@@ -513,6 +513,7 @@ private:
     std::unique_ptr<llama_ffn_coarse> ffn_coarse;
     std::unique_ptr<llama_attn_cut>   attn_cut;
     std::unique_ptr<llama_attn_blocks> attn_blocks;
+    std::unique_ptr<llama_attn_read>   attn_read;
 
     std::unique_ptr<llama_dfly_inputs> dfly_inputs;
 
