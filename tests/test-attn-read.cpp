@@ -34,11 +34,14 @@ static void test_lists() {
             for (int64_t i = 0; i < N + B; ++i) { assert(c[c.size() - 1 - i] == n_cells - 1 - i && lw[c.size() - 1 - i] == 0.0f); }
             for (size_t i = 0; i < c.size(); ++i) { sum[c[i]] += std::exp(lw[i])/R; near[c[i]] += 1.0/R; assert(lw[i] >= 0.0f); }
         }
+        // on average every cell counts once: within 5 standard errors of what R draws with its chance can show
         double lo = 1e9, hi = 0.0;
-        for (double x : sum) { lo = std::min(lo, x); hi = std::max(hi, x); }
+        for (int64_t i = 0; i < n_cells; ++i) {
+            lo = std::min(lo, sum[i]); hi = std::max(hi, sum[i]);
+            assert(near[i] > 0.0 && std::abs(sum[i] - 1.0) <= 5.0*std::sqrt((1.0 - near[i])/(near[i]*R)) + 1e-6);
+        }
         printf("%d cells: a cell counts %.2f to %.2f on average, chance of a block just before the newest %.2f, in the middle %.3f\n", (int) n_cells, lo, hi, near[n_cells - B - N - 2*W], near[F + (n_cells - F)/3]);
-        assert(lo > 0.7 && hi < 1.3);                                                // on average every cell counts once
-        assert(near[n_cells - B - N - 2*W] >= near[F + (n_cells - F)/3] - 0.02);      // thinner further back
+        assert(near[n_cells - B - N - 2*W] >= near[F + (n_cells - F)/3] - 0.02); // thinner further back
     }
     r.far = 0;
     r.choose(10000, B, 1, c, lw);
