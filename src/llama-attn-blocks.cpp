@@ -12,6 +12,10 @@
 #include <mutex>
 #include <string>
 
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
+
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #define ATTN_BLOCKS_AVX2
 #include <immintrin.h>
@@ -63,54 +67,134 @@ void llama_attn_blocks::count(const char * device, int64_t n_read, int64_t n_all
 llama_attn_blocks::llama_attn_blocks()  = default;
 llama_attn_blocks::~llama_attn_blocks() = default;
 
+// The two loops below run for every layer and key head of every token, on thousands of blocks, so there are versions for four blocks at once
+
+// sum of the values below the limit and number of those at or above it
+static void tally(const float * u, int64_t n, float limit, float & sum, int64_t & n_sure) {
+    int64_t b = 0;
+    sum = 0.0f;
+    n_sure = 0;
+#ifdef __SSE2__
+    const __m128 l = _mm_set1_ps(limit);
+    __m128  s[4] = { _mm_setzero_ps(), _mm_setzero_ps(), _mm_setzero_ps(), _mm_setzero_ps() };
+    __m128i c = _mm_setzero_si128();
+    for (; b + 16 <= n; b += 16) {
+        for (int i = 0; i < 4; ++i) {
+            const __m128 x = _mm_loadu_ps(u + b + 4*i), below = _mm_cmplt_ps(x, l);
+            s[i] = _mm_add_ps(s[i], _mm_and_ps(x, below));
+            c    = _mm_sub_epi32(c, _mm_castps_si128(below));
+        }
+    }
+    alignas(16) float   t[4];
+    alignas(16) int32_t k[4];
+    _mm_store_ps(t, _mm_add_ps(_mm_add_ps(s[0], s[1]), _mm_add_ps(s[2], s[3])));
+    _mm_store_si128((__m128i *) k, c);
+    sum    = t[0] + t[1] + t[2] + t[3];
+    n_sure = b - (k[0] + k[1] + k[2] + k[3]);
+#endif
+    for (; b < n; ++b) { if (u[b] < limit) { sum += u[b]; } else { n_sure++; } }
+}
+
+// systematic sampling: a random start 0 <= run < 1, then a block each time the running sum of the probabilities u*f passes the next
+// integer. Blocks at or above the limit are certain and do not count. u[0] belongs to block 1
+static void walk(const float * u, int64_t n, float f, float limit, float run, std::vector<llama_attn_blocks::pick> & out) {
+    static thread_local std::vector<llama_attn_blocks::pick> taken; // room for all of them, one is written before it is known if it counts
+    if (taken.size() < (size_t) n + 1) { taken.resize(n + 1); }
+    auto * o = taken.data();
+    int64_t b = 0;
+#ifdef __SSE2__
+    const __m128 vf = _mm_set1_ps(f), l = _mm_set1_ps(limit);
+    __m128 r = _mm_set1_ps(run);
+    for (; b + 4 <= n; b += 4) {
+        const __m128 x = _mm_loadu_ps(u + b), below = _mm_cmplt_ps(x, l), p = _mm_mul_ps(_mm_and_ps(x, below), vf);
+        // running sums p0, p0+p1, p0+p1+p2, p0+p1+p2+p3 on top of r, and which of them passed an integer that the one before had not
+        __m128 a = _mm_add_ps(p, _mm_castsi128_ps(_mm_slli_si128(_mm_castps_si128(p), 4)));
+        a = _mm_add_ps(r, _mm_add_ps(a, _mm_castsi128_ps(_mm_slli_si128(_mm_castps_si128(a), 8))));
+        const __m128i whole = _mm_cvttps_epi32(a);
+        const __m128i same  = _mm_cmpeq_epi32(whole, _mm_slli_si128(whole, 4)); // r is below 1
+        const int take = 0xf & ~_mm_movemask_ps(_mm_and_ps(_mm_castsi128_ps(same), below));
+        r = _mm_sub_ps(a, _mm_cvtepi32_ps(whole));
+        r = _mm_shuffle_ps(r, r, 0xff);
+        if (take == 0) { continue; }
+        alignas(16) float q[4];
+        _mm_store_ps(q, p);
+        for (int i = 0; i < 4; ++i) {
+            *o = { (int32_t) (b + i + 1), q[i] > 0.0f ? 1.0f/q[i] : 1.0f };
+            o += take >> i & 1;
+        }
+    }
+    run = _mm_cvtss_f32(r);
+#endif
+    for (; b < n; ++b) {
+        const bool sure = u[b] >= limit;
+        if (!sure) { run += u[b]*f; }
+        if (!sure && run < 1.0f) { continue; }
+        *o++ = { (int32_t) b + 1, sure ? 1.0f : 1.0f/(u[b]*f) };
+        if (!sure) { run -= 1.0f; }
+    }
+    out.insert(out.end(), taken.data(), o);
+}
+
 // tl: implements llama-fork/REQ-0009, llama-fork/REQ-0011
-void llama_attn_blocks::draw(const std::vector<float> & u, double want, uint32_t seed, std::vector<pick> & out) {
-    const size_t n = u.size();
+static void draw_blocks(const float * u, int64_t n, double want, float limit, uint32_t seed, std::vector<llama_attn_blocks::pick> & out) {
     out.clear();
     if (n == 0) { return; }
+    // block 0 is always taken, the walk numbers the blocks from 1 on
     out.push_back({ 0, 1.0f });
-    want = std::min(want, (double) n - 1);
-    // probability u*f, those above 1 are certain and leave the rest a larger f
-    std::vector<char> sure(n, 0);
-    double f = 0.0;
-    for (size_t n_sure = 0; ; ) {
-        double sum = 0.0;
-        for (size_t i = 1; i < n; ++i) { if (!sure[i]) { sum += u[i]; } }
-        f = sum > 0.0 && want > n_sure ? (want - n_sure)/sum : 0.0;
-        size_t add = 0;
-        for (size_t i = 1; i < n; ++i) { if (!sure[i] && u[i]*f >= 1.0) { sure[i] = 1; add++; } }
-        if (add == 0) { break; }
-        n_sure += add;
+    u++; n--;
+    want = std::min(want, (double) n);
+    // probability u*f. Those above 1 are certain, which leaves the rest a larger f, which may make more of them certain
+    float f = 0.0f;
+    while (true) {
+        float sum;
+        int64_t n_sure;
+        tally(u, n, limit, sum, n_sure);
+        f = sum > 0.0f && want > n_sure ? (want - n_sure)/sum : 0.0f;
+        const float next = f > 0.0f ? 1.0f/f : INFINITY;
+        if (!(next < limit)) { break; }
+        limit = next;
     }
-    // systematic sampling: one random start, then a block each time the running sum passes the next integer
     seed = seed*2654435761u | 1u;
     seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
-    double run = (seed >> 8)*(1.0/16777216.0);
-    for (size_t i = 1; i < n; ++i) {
-        if (sure[i]) { out.push_back({ (int32_t) i, 1.0f }); continue; }
-        run += u[i]*f;
-        if (run >= 1.0) { run -= 1.0; out.push_back({ (int32_t) i, (float) (1.0/(u[i]*f)) }); }
-    }
+    walk(u, n, f, limit, (seed >> 8)*(1.0f/16777216.0f), out);
+}
+
+void llama_attn_blocks::draw(const std::vector<float> & u, double want, uint32_t seed, std::vector<pick> & out) {
+    draw_blocks(u.data(), u.size(), want, INFINITY, seed, out);
 }
 
 int64_t llama_attn_blocks::n_old(int64_t n_cells) { return std::max<int64_t>(0, (n_cells - N_NEWEST)/W); }
 
 // tl: implements llama-fork/REQ-0008, llama-fork/REQ-0009, llama-fork/REQ-0022
-void llama_attn_blocks::choose(std::vector<float> & u, int64_t n_cells, uint32_t seed, std::vector<pick> & out) const {
-    const int64_t n_old = u.size(), n_all = (n_cells + W - 1)/W;
+void llama_attn_blocks::choose(const float * held, int64_t n_old, int64_t n_cells, uint32_t seed, std::vector<pick> & out) const {
+    const int64_t n_all = (n_cells + W - 1)/W;
     out.clear();
     if (n_old > 0) {
         const double want = (double) share*n_cells/W - (double) (n_cells - n_old*W)/W - 1.0; // block 0 and the newest are read anyway
-        // attention may move on to the next block
-        for (int64_t b = n_old - 1; b > 0; --b) { u[b] = std::max(u[b], u[b - 1]); }
-        // blocks that held this much of a head's attention are read for certain, even if that is more than the share
-        int64_t n_sure = 0;
-        for (int64_t b = 1; b < n_old; ++b) {
-            const bool sure = u[b] >= SURE;
-            n_sure += sure;
-            u[b] = sure ? 1e6f : u[b] + FLOOR/n_old;
+        static thread_local std::vector<float> u;
+        u.resize(n_old);
+        // attention may move on to the next block, and blocks that held this much of a head's attention are read for certain, even if
+        // that is more than the share
+        constexpr float CERTAIN = 1e6f;
+        const float floor = FLOOR/n_old;
+        float * x = u.data();
+        x[0] = 0.0f;
+        int64_t b = 1;
+#ifdef __SSE2__
+        const __m128 vfloor = _mm_set1_ps(floor), sure = _mm_set1_ps(SURE), certain = _mm_set1_ps(CERTAIN);
+        for (; b + 4 <= n_old; b += 4) {
+            const __m128 h = _mm_max_ps(_mm_loadu_ps(held + b), _mm_loadu_ps(held + b - 1)), is = _mm_cmpge_ps(h, sure);
+            _mm_storeu_ps(x + b, _mm_or_ps(_mm_and_ps(is, certain), _mm_andnot_ps(is, _mm_add_ps(h, vfloor))));
         }
-        draw(u, std::max(want, n_sure + 1.0), seed, out);
+#endif
+        for (; b < n_old; ++b) {
+            const float h = held[b] > held[b - 1] ? held[b] : held[b - 1];
+            x[b] = h >= SURE ? CERTAIN : h + floor;
+        }
+        float sum;
+        int64_t n_sure;
+        tally(x, n_old, CERTAIN, sum, n_sure);
+        draw_blocks(x, n_old, std::max(want, n_sure + 1.0), CERTAIN, seed, out);
     }
     for (int64_t b = n_old; b < n_all; ++b) { out.push_back({ (int32_t) b, 1.0f }); }
 }
@@ -370,7 +454,7 @@ static void choose(const llama_attn_blocks::layer & l, const float * q, int64_t 
             }
             memcpy(&seed, q + kv*g*dk, 4);
         }
-        l.self->choose(u, c.n_vis, seed + (uint32_t) kv, res.picks[kv]);
+        l.self->choose(u.data(), u.size(), c.n_vis, seed + (uint32_t) kv, res.picks[kv]);
     }
 }
 

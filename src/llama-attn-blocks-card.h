@@ -33,6 +33,7 @@ struct llama_attn_blocks_card {
         std::vector<int>     layers;
         std::vector<int32_t> blocks;      // [layer][chat][key head][n_pick], -1 = none
         std::vector<float>   log_weights; // same
+        std::vector<float>   divide;      // same, 1/weight
         std::vector<float>   shares;      // same, the report
     };
 

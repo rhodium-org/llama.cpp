@@ -36,9 +36,9 @@ struct llama_attn_blocks {
     // blocks before the newest cells, which are always read
     static int64_t n_old(int64_t n_cells);
 
-    // which blocks to read of n_cells cells. u: the largest share of a head's attention that each of the old blocks held lately,
-    // or empty to read everything. u is changed
-    void choose(std::vector<float> & u, int64_t n_cells, uint32_t seed, std::vector<pick> & out) const;
+    // which blocks to read of n_cells cells. held: the largest share of a head's attention that each of the n_old old blocks held
+    // lately, n_old = 0 to read everything
+    void choose(const float * held, int64_t n_old, int64_t n_cells, uint32_t seed, std::vector<pick> & out) const;
 
     // for the statistics: what one layer read for one chat, in blocks of all key heads, and where
     static void count(const char * device, int64_t n_read, int64_t n_all);
