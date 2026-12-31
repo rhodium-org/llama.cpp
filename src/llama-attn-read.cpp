@@ -18,10 +18,11 @@ static constexpr int64_t PAD = 256; // the kernels want lists of whole 256 rows
 // tl: implements llama-fork/REQ-0020
 static struct attn_read_stats {
     std::atomic<int64_t> n_list{0}, n_batch{0}, n_seen{0}, n_all{0};
+    std::atomic<float> top{1.0f}; // the most a cell counted
     const bool on = std::getenv("LLAMA_ATTN_READ_STATS") != nullptr;
     ~attn_read_stats() {
         if (!on || n_batch == 0) { return; }
-        fprintf(stderr, "ATTN_READ %lld of %lld batches with lists, %.4f of the cells of these\n", (long long) n_list, (long long) n_batch, n_all > 0 ? (double) n_seen/n_all : 1.0);
+        fprintf(stderr, "ATTN_READ %lld of %lld batches with lists, %.4f of the cells of these, a cell counted up to %.0f times\n", (long long) n_list, (long long) n_batch, n_all > 0 ? (double) n_seen/n_all : 1.0, top.load());
     }
 } stats;
 
@@ -51,7 +52,9 @@ void llama_attn_read::choose(int64_t n_cells, int64_t n_tokens, uint32_t seed, s
         llama_attn_blocks::draw(u, far/W, seed, picks);
         for (const auto & p : picks) {
             if (p.block == 0 || (int64_t) cells.size() + W > FIRST + far) { continue; }
-            add(FIRST + (p.block - 1)*W, FIRST + p.block*W, std::log(p.weight));
+            // tl: implements llama-fork/REQ-0025
+            const float w = limit > 0.0f ? std::min(p.weight, limit) : p.weight;
+            add(FIRST + (p.block - 1)*W, FIRST + p.block*W, std::log(w));
         }
     }
     add(newest, n_cells, 0.0f);
@@ -97,6 +100,7 @@ void llm_graph_input_attn_read::set_input(const llama_ubatch * ubatch) {
         GGML_ASSERT((int64_t) cells.size() <= n_list);
         stats.n_seen += cells.size();
         stats.n_all  += n_cells;
+        for (float w : lw) { if (std::exp(w) > stats.top) { stats.top = std::exp(w); } }
         int32_t * r = (int32_t *) rows->data + il*n_list;
         for (int64_t i = 0; i < n_list; ++i) { r[i] = i < (int64_t) cells.size() ? all[cells[i]] : -1; }
         std::fill(line.begin(), line.end(), hidden);

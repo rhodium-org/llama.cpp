@@ -43,6 +43,20 @@ static void test_lists() {
         printf("%d cells: a cell counts %.2f to %.2f on average, chance of a block just before the newest %.2f, in the middle %.3f\n", (int) n_cells, lo, hi, near[n_cells - B - N - 2*W], near[F + (n_cells - F)/3]);
         assert(near[n_cells - B - N - 2*W] >= near[F + (n_cells - F)/3] - 0.02); // thinner further back
     }
+    // tl: verifies llama-fork/REQ-0025, llama-fork/TEST-0026
+    llama_attn_read lim = r;
+    lim.limit = 16.0f;
+    std::vector<int32_t> cl;
+    std::vector<float> ll;
+    int n_limited = 0;
+    for (int s = 0; s < 200; ++s) {
+        r.choose(120000, B, s*7919u + 1, c, lw);
+        lim.choose(120000, B, s*7919u + 1, cl, ll);
+        assert(cl == c && ll.size() == lw.size());
+        for (size_t i = 0; i < ll.size(); ++i) { const bool over = lw[i] > std::log(16.0f); n_limited += over; assert(ll[i] == (over ? std::log(16.0f) : lw[i])); }
+    }
+    assert(n_limited > 0);
+    printf("120000 cells: a limit of 16 holds back %.0f of 1024 far cells\n", n_limited/200.0);
     r.far = 0;
     r.choose(10000, B, 1, c, lw);
     assert((int64_t) c.size() < F + N + B + W);
@@ -55,9 +69,9 @@ struct reader {
         if (ask && t->op == GGML_OP_FLASH_ATTN_EXT) { ((reader *) self)->n_seen = std::max<int>(((reader *) self)->n_seen, t->src[3]->ne[0]); }
         return !ask;
     }
-    reader(llama_model * m, int far) : n_vocab(llama_vocab_n_tokens(llama_model_get_vocab(m))) {
+    reader(llama_model * m, int far, ggml_type type) : n_vocab(llama_vocab_n_tokens(llama_model_get_vocab(m))) {
         auto p = llama_context_default_params();
-        p.n_ctx = 12288; p.n_batch = p.n_ubatch = 256; p.n_threads = p.n_threads_batch = 4; p.kv_unified = true; p.type_k = p.type_v = GGML_TYPE_F16;
+        p.n_ctx = 12288; p.n_batch = p.n_ubatch = 256; p.n_threads = p.n_threads_batch = 4; p.kv_unified = true; p.type_k = p.type_v = type;
         p.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED; p.read_far = far; p.cb_eval = watch; p.cb_eval_user_data = this;
         ctx = llama_init_from_model(m, p);
         assert(ctx);
@@ -88,21 +102,21 @@ static double nmse(const std::vector<float> & a, const std::vector<float> & b) {
 }
 
 // tl: verifies llama-fork/REQ-0023, llama-fork/REQ-0001, llama-fork/REQ-0003, llama-fork/TEST-0024
-static void test_model(llama_model * m) {
+static void test_model(llama_model * m, ggml_type type) {
     const int N = 9984; // whole batches
-    reader all(m, -1), far(m, 1024), again(m, 1024);
+    reader all(m, -1, type), far(m, 1024, type), again(m, 1024, type);
     all.read(0, N, false);
     assert(all.n_seen >= N);
     far.read(0, 4096, false);
     const int early = far.n_seen;
     far.read(4096, N, false);
-    printf("  longest list %d cells after %d tokens, %d with everything; ", far.n_seen, N, all.n_seen);
+    printf("  %-4s longest list %d cells after %d tokens, %d with everything; ", ggml_type_name(type), far.n_seen, N, all.n_seen);
     assert(early <= 5632 && far.n_seen <= 5632 && all.n_seen >= 9984);
     again.read(0, N, false);
     assert(far.state() == again.state());          // the same in every run
     assert(far.state() != all.state());            // and not the normal attention
     // a token never sees a later one: with other tokens at the end of the last batch everything before them stays the same
-    reader other(m, 1024);
+    reader other(m, 1024, type);
     other.read(0, N, false, N - 100);
     for (reader * r : { &again, &other }) { llama_memory_seq_rm(llama_get_memory(r->ctx), 0, N - 100, -1); }
     assert(again.state() == other.state());
@@ -127,7 +141,7 @@ int main(int argc, char ** argv) {
             llama_model * m = llama_model_load_from_file(argv[i], mp);
             assert(m && llama_model_n_layer(m) > 1);
             printf("%s%s\n", argv[i], ngl == 2 ? ", one layer on the card" : ngl ? ", on the card" : "");
-            test_model(m);
+            for (ggml_type type : { GGML_TYPE_F16, GGML_TYPE_Q8_0 }) { test_model(m, type); }
             llama_model_free(m);
         }
     }

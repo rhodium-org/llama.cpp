@@ -6,7 +6,7 @@ text: 'tests/test-attn-read.cpp: the lists have the same length for every length
   of the text, hold the start, the newest tokens and nothing twice, and every cell
   counts once on average. Through whole models: no token sees a later one, two runs
   are the same, the last batch looks at everything, and without the option nothing
-  changes.'
+  changes. With F16 and with Q8_0 keys and values.'
 normative: false
 links:
 - target: REQ-0023

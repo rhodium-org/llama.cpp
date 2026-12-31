@@ -1,0 +1,13 @@
+uid: TEST-0026
+type: test
+status: proposed
+title: With a limit the same blocks are read and count at most the limit
+text: 'test-attn-read: with a limit of 16 the same cells are chosen as without, none
+  counts more than 16 times, and those drawn with a chance above 1/16 count as before.'
+normative: false
+links:
+- target: REQ-0025
+  type: verifies
+  stamp: sha256:f4176932af5b5d725ace6d7e4a6d2b6d05075f31eb75f9320aeb1c0824cd7af7
+attrs:
+  origin: ai

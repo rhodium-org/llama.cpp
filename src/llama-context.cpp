@@ -443,6 +443,12 @@ llama_context::llama_context(
     if (params.read_far >= 0) {
         attn_read = std::make_unique<llama_attn_read>();
         attn_read->far = params.read_far;
+        // tl: implements llama-fork/REQ-0025
+        const char * LLAMA_ATTN_READ_LIMIT = getenv("LLAMA_ATTN_READ_LIMIT");
+        if (LLAMA_ATTN_READ_LIMIT) {
+            attn_read->limit = std::max(0.0f, strtof(LLAMA_ATTN_READ_LIMIT, nullptr));
+            LLAMA_LOG_WARN("%s: a cell counts at most %.1f times while a prompt is read (LLAMA_ATTN_READ_LIMIT)\n", __func__, attn_read->limit);
+        }
         cparams.attn_read = attn_read.get();
     }
 

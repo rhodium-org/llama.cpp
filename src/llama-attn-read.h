@@ -17,6 +17,9 @@ struct llama_attn_read {
     static constexpr int64_t FIRST = 256, NEWEST = 1024, W = 32;
 
     int32_t far = -1; // negative = off
+    // the most a drawn cell may count, 0 = no limit. For experiments, see LLAMA_ATTN_READ_LIMIT: in a very long text a block from its oldest
+    // part counts hundreds of times, and a single one can drown everything else. A limit leans towards the near past instead
+    float limit = 0.0f;
 
     // length of the lists for a batch, 0 = the normal attention is wanted
     int64_t n_list(int64_t n_cells, int64_t n_tokens, int64_t n_outputs) const;

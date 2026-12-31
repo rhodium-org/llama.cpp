@@ -1,0 +1,21 @@
+uid: REQ-0025
+type: requirement
+status: proposed
+title: Try a limit on the weight of rarely drawn blocks
+text: While a long prompt is read, the weight of a drawn block can be limited with
+  an environment variable. The default stays one over the probability until complete
+  replies to long texts show that a limit is better. The first value to try is 16.
+  It comes from recorded attention, not from the texts it is judged on.
+rationale: At 120000 tokens a block from the oldest part counts about 425 times with
+  1024 far tokens, and answers to the first long text were damaged. On recorded attention
+  such weights give a larger error than reading nothing between start and newest;
+  a limit of 16 gives a smaller one, at the price of a bias towards the near past.
+  Not the default yet, because the published numbers and tests rest on the full weight.
+normative: true
+links:
+- target: REQ-0023
+  type: derives_from
+  stamp: sha256:3e02ff397cf6d1c3dea1477c54fe050fdf5d06510632a17842d7e4b9b6c238d1
+attrs:
+  priority: should
+  origin: ai
