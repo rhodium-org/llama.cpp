@@ -1,0 +1,10 @@
+uid: INT-0001
+type: intent
+status: proposed
+title: Read only the past tokens that matter in long conversations
+text: Attention weights are positive and add up to one, so most of the past values
+  can be skipped or sampled without the cancelling that makes sampled weight sums
+  useless.
+normative: false
+attrs:
+  origin: ai

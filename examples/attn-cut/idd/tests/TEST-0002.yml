@@ -1,0 +1,12 @@
+uid: TEST-0002
+type: test
+status: proposed
+title: The number of values read is the number above the cut
+text: tests/test-attn-cut.cpp
+normative: false
+links:
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:d1d1b04cc92a037850b483b94a4c7512179a8aabfedf43a90faf9eb941b47bcc
+attrs:
+  origin: ai

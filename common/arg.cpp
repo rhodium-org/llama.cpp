@@ -3129,6 +3129,23 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_env("LLAMA_ARG_FFN_COARSE"));
     add_opt(common_arg(
+        {"--attn-cut"}, "SHARE",
+        "read only the past tokens that get at least this share (0..1) of the attention of a head, for single new tokens on the CPU, try 0.001 (default: off) [EXPERIMENTAL]",
+        [](common_params & params, const std::string & value) {
+            params.attn_cut = std::stof(value);
+            if (!(params.attn_cut >= 0.0f && params.attn_cut < 1.0f)) {
+                throw std::invalid_argument("--attn-cut must be at least 0 and below 1");
+            }
+        }
+    ).set_env("LLAMA_ARG_ATTN_CUT"));
+    add_opt(common_arg(
+        {"--attn-cut-sample"},
+        "with --attn-cut: sample the past tokens below the cut in proportion to their attention instead of dropping them [EXPERIMENTAL]",
+        [](common_params & params) {
+            params.attn_cut_sample = true;
+        }
+    ).set_env("LLAMA_ARG_ATTN_CUT_SAMPLE"));
+    add_opt(common_arg(
         {"--output-elim-optimism"}, "I",
         "with --output-elim: keep the tokens whose response exceeds the critical response (1 + I*r_b)/(2 + I - r_b), larger keeps more, try 10000 (default: keep a fixed number of tokens) [EXPERIMENTAL]",
         [](common_params & params, const std::string & value) {

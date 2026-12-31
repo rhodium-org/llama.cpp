@@ -422,6 +422,8 @@ extern "C" {
                                // negative = keep a fixed number of tokens [EXPERIMENTAL]
         float   ffn_coarse;            // read the feed-forward weights at 2 bits and correct this share (0..1) of the inputs,
                                // needs extra memory, best from an F16 model, negative = off [EXPERIMENTAL]
+        float   attn_cut;              // one new token on the CPU: read only the values with at least this share (0..1) of the attention
+                               // weight of a head, negative = off [EXPERIMENTAL]
 
         // Abort callback
         // if it returns true, execution of llama_decode() will be aborted
@@ -433,6 +435,7 @@ extern "C" {
         bool embeddings;  // if true, extract embeddings (together with logits, except for a pooling type other than NONE)
         bool offload_kqv; // offload the KQV ops (including the KV cache) to GPU
         bool no_perf;     // measure performance timings
+        bool attn_cut_sample; // with attn_cut: sample the values below the cut instead of dropping them [EXPERIMENTAL]
         bool op_offload;  // offload host tensor operations to device
         bool swa_full;    // use full-size SWA cache (https://github.com/ggml-org/llama.cpp/pull/13194#issuecomment-2868343055)
                           // NOTE: setting to false when n_seq_max > 1 can cause bad performance in some cases

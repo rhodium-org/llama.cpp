@@ -621,6 +621,8 @@ struct common_params {
     int32_t n_output_elim  = 0;     // coordinates of the first round of the output elimination, 0 = off
     float   output_elim_optimism = -1.0f; // dial of the critical response in the output elimination, negative = fixed cut
     float   ffn_coarse     = -1.0f; // share of the inputs corrected with 2-bit feed-forward weights, negative = off
+    float   attn_cut       = -1.0f; // read only the values with at least this share of the attention, negative = off
+    bool    attn_cut_sample = false; // sample the values below attn_cut instead of dropping them
     bool no_op_offload     = false; // globally disable offload host tensor operations to device
     bool no_extra_bufts    = false; // disable extra buffer types (used for weight repacking)
     bool no_host           = false; // bypass host buffer allowing extra buffers to be used

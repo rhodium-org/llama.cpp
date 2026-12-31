@@ -1,0 +1,12 @@
+uid: TEST-0004
+type: test
+status: proposed
+title: Vector and reference code both match a double precision result
+text: tests/test-attn-cut.cpp
+normative: false
+links:
+- target: REQ-0004
+  type: verifies
+  stamp: sha256:72260213d38ffacf3837a3d3d3e90f10b8c985319dca404fe72b72a464e7b440
+attrs:
+  origin: ai

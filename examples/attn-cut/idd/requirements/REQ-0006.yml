@@ -1,0 +1,13 @@
+uid: REQ-0006
+type: requirement
+status: proposed
+title: Leave alone what is not covered
+text: Prompts read in batches, other cache types, attention with biases or sinks
+  and hidden cells keep the normal result.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:0aee3d91df446222df339ceb3956ce32e198f223024453a4ef7bcae8fc8a1ff2
+attrs:
+  origin: ai

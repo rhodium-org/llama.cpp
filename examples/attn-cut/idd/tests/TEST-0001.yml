@@ -1,0 +1,12 @@
+uid: TEST-0001
+type: test
+status: proposed
+title: An exact context and a cut of 0 choose the same tokens
+text: llama-attn-cut with the configurations exact and 0
+normative: false
+links:
+- target: REQ-0001
+  type: verifies
+  stamp: sha256:cd90581273e0d709dd2d685d6ea20cdf22db7cb27fac7cf66e49d21da17768f0
+attrs:
+  origin: ai

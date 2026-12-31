@@ -1,0 +1,13 @@
+uid: REQ-0003
+type: requirement
+status: proposed
+title: Sampling keeps the expected result
+text: With --attn-cut-sample a token below the cut is kept with probability weight/cut
+  and counted with the weight of the cut.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:0aee3d91df446222df339ceb3956ce32e198f223024453a4ef7bcae8fc8a1ff2
+attrs:
+  origin: ai

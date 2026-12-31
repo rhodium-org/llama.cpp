@@ -1,0 +1,12 @@
+uid: REQ-0001
+type: requirement
+status: proposed
+title: Off unless asked for
+text: Without --attn-cut the attention is computed as before.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:0aee3d91df446222df339ceb3956ce32e198f223024453a4ef7bcae8fc8a1ff2
+attrs:
+  origin: ai

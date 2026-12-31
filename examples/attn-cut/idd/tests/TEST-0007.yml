@@ -1,0 +1,12 @@
+uid: TEST-0007
+type: test
+status: proposed
+title: Every configuration restores the saved state before it starts
+text: examples/attn-cut/attn-cut.cpp stops if the state is not restored
+normative: false
+links:
+- target: REQ-0007
+  type: verifies
+  stamp: sha256:21406cfb69ea6a43c7674c6ca6abbf95d86016fe9dc18249fb3d5700a8536a6e
+attrs:
+  origin: ai

@@ -1,0 +1,127 @@
+// Compares attention cuts on long conversations. Every conversation is read once with the exact attention, then each
+// configuration continues from the same saved state, so that only generation differs.
+// Each input line: number of tokens to read, then the token ids. Config: exact, the cut (0.001) or the cut with sampling (0.001s)
+// Output lines: config, conversation, median ms, tokens chosen as the first config at each place, tokens of the free reply
+
+#include "llama.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+int main(int argc, char ** argv) {
+    if (argc < 6) {
+        fprintf(stderr, "usage: %s model.gguf tokens.txt f16|q8_0|q4_0 n_gen config... (env: N_THREADS, FIRST, STEP: conversations to run)\n", argv[0]);
+        return 1;
+    }
+    auto env = [](const char * name, int def) { const char * v = getenv(name); return v ? atoi(v) : def; };
+    const int n_thr = env("N_THREADS", 4), first = env("FIRST", 0), step = env("STEP", 1);
+    const std::string kv = argv[3];
+    const ggml_type type = kv == "f16" ? GGML_TYPE_F16 : kv == "q8_0" ? GGML_TYPE_Q8_0 : GGML_TYPE_Q4_0;
+    const int n_gen = atoi(argv[4]);
+
+    llama_backend_init();
+    llama_log_set([](ggml_log_level level, const char * s, void *) { if (level >= GGML_LOG_LEVEL_ERROR) { fputs(s, stderr); } }, nullptr);
+    auto mp = llama_model_default_params();
+    mp.n_gpu_layers = 0;
+    llama_model * model = llama_model_load_from_file(argv[1], mp);
+    if (!model) { return 1; }
+    const llama_vocab * vocab = llama_model_get_vocab(model);
+    const int n_vocab = llama_vocab_n_tokens(vocab);
+
+    std::vector<std::vector<llama_token>> conv;
+    std::ifstream f(argv[2]);
+    size_t longest = 0;
+    int i_line = 0;
+    std::vector<int> id;
+    for (std::string line; std::getline(f, line); ++i_line) {
+        if (i_line < first || (i_line - first)%step != 0) { continue; }
+        std::istringstream in(line);
+        size_t n = 0;
+        in >> n;
+        std::vector<llama_token> t;
+        for (int x; t.size() < n && in >> x; ) { t.push_back(x); }
+        longest = std::max(longest, t.size());
+        conv.push_back(t);
+        id.push_back(i_line);
+    }
+
+    std::vector<llama_context *> ctx;
+    for (int i = 5; i < argc; ++i) {
+        const std::string c = argv[i];
+        auto cp = llama_context_default_params();
+        cp.n_ctx = longest + n_gen + 8;
+        cp.n_batch = cp.n_ubatch = 512;
+        cp.n_threads = n_thr;
+        cp.n_threads_batch = env("N_THREADS_BATCH", n_thr);
+        cp.type_k = cp.type_v = type;
+        cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
+        if (c != "exact") {
+            cp.attn_cut = atof(c.c_str());
+            cp.attn_cut_sample = c.back() == 's';
+        }
+        ctx.push_back(llama_init_from_model(model, cp));
+        if (!ctx.back()) { return 1; }
+    }
+
+    llama_batch b = llama_batch_init(512, 0, 1);
+    auto decode = [&](llama_context * c, const llama_token * tok, int from, int to) {
+        b.n_tokens = to - from;
+        for (int i = from; i < to; ++i) {
+            const int k = i - from;
+            b.token[k] = tok[i]; b.pos[k] = i; b.n_seq_id[k] = 1; b.seq_id[k][0] = 0; b.logits[k] = i == to - 1;
+        }
+        if (llama_decode(c, b) != 0) { fprintf(stderr, "decode failed\n"); exit(1); }
+        llama_synchronize(c);
+        const float * l = llama_get_logits_ith(c, b.n_tokens - 1);
+        return (llama_token) (std::max_element(l, l + n_vocab) - l);
+    };
+
+    for (size_t n = 0; n < conv.size(); ++n) {
+        const auto & prompt = conv[n];
+        const int n_p = prompt.size();
+        llama_memory_clear(llama_get_memory(ctx[0]), true);
+        // all but the last token are read here, so that the first reply token is chosen by each configuration
+        for (int i = 0; i < n_p - 1; i += 512) { decode(ctx[0], prompt.data(), i, std::min(n_p - 1, i + 512)); }
+        std::vector<uint8_t> state(llama_state_seq_get_size(ctx[0], 0));
+        llama_state_seq_get_data(ctx[0], state.data(), state.size(), 0);
+
+        std::vector<llama_token> ref;
+        for (size_t c = 0; c < ctx.size(); ++c) {
+            std::vector<double> ms;
+            int agree = 0;
+            std::vector<llama_token> reply;
+            // pass 0: own choices, pass 1: along the first configuration, stopped once both paths are the same
+            for (int pass = 0; pass < (c == 0 ? 1 : 2); ++pass) {
+                if (pass == 1 && reply == ref) { agree = ref.size(); break; }
+                llama_memory_clear(llama_get_memory(ctx[c]), true);
+                if (llama_state_seq_set_data(ctx[c], state.data(), state.size(), 0) == 0) { fprintf(stderr, "state not restored\n"); return 1; }
+                std::vector<llama_token> tok = prompt;
+                const int n_max = pass == 0 ? n_gen : (int) ref.size();
+                for (int i = 0; i < n_max; ++i) {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    const llama_token next = decode(ctx[c], tok.data(), n_p - 1 + i, n_p + i);
+                    ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                    if (pass == 0) { reply.push_back(next); } else { agree += next == ref[i]; }
+                    tok.push_back(pass == 0 ? next : ref[i]);
+                    if (pass == 0 && llama_vocab_is_eog(vocab, next)) { break; }
+                }
+            }
+            if (c == 0) { ref = reply; agree = ref.size(); }
+            std::sort(ms.begin(), ms.end());
+            printf("%s %d %d %.2f %d %d |", argv[5 + c], id[n], n_p, ms[ms.size()/2], agree, (int) ref.size());
+            for (auto t : reply) { printf(" %d", t); }
+            printf("\n");
+            fflush(stdout);
+        }
+    }
+    llama_batch_free(b);
+    for (auto * c : ctx) { llama_free(c); }
+    llama_model_free(model);
+    llama_backend_free();
+}

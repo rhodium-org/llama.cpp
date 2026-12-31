@@ -1,0 +1,12 @@
+uid: TEST-0003
+type: test
+status: proposed
+title: The mean of many samples is close to the exact result
+text: tests/test-attn-cut.cpp
+normative: false
+links:
+- target: REQ-0003
+  type: verifies
+  stamp: sha256:6cc8d432962fc6c62d46520807606671b1def11aa2d634c748457770a535dcb1
+attrs:
+  origin: ai

@@ -1,0 +1,12 @@
+uid: TEST-0005
+type: test
+status: proposed
+title: Two runs with one seed are equal
+text: tests/test-attn-cut.cpp
+normative: false
+links:
+- target: REQ-0005
+  type: verifies
+  stamp: sha256:515a601df2b95e4e95fcda9bbaedd7587f9e06003f16be6f8e3434fb746ce42c
+attrs:
+  origin: ai

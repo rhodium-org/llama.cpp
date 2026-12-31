@@ -1,5 +1,7 @@
 #include "llama-context.h"
 
+#include "llama-attn-cut.h"
+
 #include "ggml.h"
 #include "llama-arch.h"
 #include "llama-graph.h"
@@ -417,6 +419,13 @@ llama_context::llama_context(
     if (params.ffn_coarse >= 0.0f) {
         ffn_coarse = llama_ffn_coarse::init(model, params.ffn_coarse, cparams.n_threads);
         cparams.ffn_coarse = ffn_coarse.get();
+    }
+
+    if (params.attn_cut >= 0.0f) {
+        attn_cut = std::make_unique<llama_attn_cut>();
+        attn_cut->cut    = params.attn_cut;
+        attn_cut->sample = params.attn_cut_sample;
+        cparams.attn_cut = attn_cut.get();
     }
 
     if (params.n_output_elim > 0 && model.output != nullptr) {
@@ -5445,11 +5454,13 @@ llama_context_params llama_context_default_params() {
         /*.n_output_elim               =*/ 0,
         /*.output_elim_optimism        =*/ -1.0f,
         /*.ffn_coarse                  =*/ -1.0f,
+        /*.attn_cut                    =*/ -1.0f,
         /*.abort_callback              =*/ nullptr,
         /*.abort_callback_data         =*/ nullptr,
         /*.embeddings                  =*/ false,
         /*.offload_kqv                 =*/ true,
         /*.no_perf                     =*/ true,
+        /*.attn_cut_sample             =*/ false,
         /*.op_offload                  =*/ true,
         /*.swa_full                    =*/ true,
         /*.kv_unified                  =*/ false,

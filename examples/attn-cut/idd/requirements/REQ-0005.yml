@@ -1,0 +1,12 @@
+uid: REQ-0005
+type: requirement
+status: proposed
+title: The same query gives the same sample
+text: A reply can be repeated.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:0aee3d91df446222df339ceb3956ce32e198f223024453a4ef7bcae8fc8a1ff2
+attrs:
+  origin: ai
