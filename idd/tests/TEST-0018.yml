@@ -12,19 +12,19 @@ links:
   stamp: sha256:4d25355322468f5bc3f8d7e4b2417be59f9263909341c4102ecad885d34ef3fe
 - target: REQ-0002
   type: verifies
-  stamp: sha256:0022f22b0cfa7f3e7b1ea5d720486c45e0dcd1d9764a4b7417eefb1012f4fe4d
+  stamp: sha256:4eda27c03a3d71c6e5cd1b86d439079c836963b664040b9995e5b34163c0b836
 - target: REQ-0003
   type: verifies
-  stamp: sha256:db0ecd7b0da3555047c40c82b0f88fa8cec21b8d173ed69876e22b4921aeb054
+  stamp: sha256:ca01944a624736ae655a4e1ac42dc0e602b9e720a70264533855a0c9b7fa7451
 - target: REQ-0006
   type: verifies
   stamp: sha256:2ace9e535296699360f2acc0759f80201ca3b02a5e1660a0c469695724dac2a3
 - target: REQ-0010
   type: verifies
-  stamp: sha256:4816fd25dbd976ea4b400aecf9fc2bdcb784084d5faff7f3ce4acfb175fc182a
+  stamp: sha256:1d48d62a6bcd2778cf7386292d83f38ede1a542fd877351a55437822830a2001
 - target: REQ-0020
   type: verifies
-  stamp: sha256:569f35e8aaa20238f2ee3d6c584be9789514e56f59a41a8a4d148d59c7a77d0a
+  stamp: sha256:8d352cae27ba39b68e00e329e3d8e2842fd91df636859d7bc293b83d7d45a58e
 attrs:
   origin: ai
   method: automated

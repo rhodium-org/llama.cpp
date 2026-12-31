@@ -8,13 +8,13 @@ normative: false
 links:
 - target: REQ-0007
   type: verifies
-  stamp: sha256:5c7ec5712f17dde44b931596f578f2eb7d13bd29d4d201efa0f9e0a46db7182e
+  stamp: sha256:84e0e1cf0dc22fd7831a693b774feb1217d5ee565a931faa6a250642fcae846f
 - target: REQ-0008
   type: verifies
   stamp: sha256:35074b9df291dba379aa033001e4bf1ec9141fb915ad80410b60bc7b0781755d
 - target: REQ-0011
   type: verifies
-  stamp: sha256:ab8a241ed20497c2effa058ccf0f488efc73327fd9ad2a92288aca2129f096e9
+  stamp: sha256:55f8d7530ae44c2c70376a08abee25874750c30be65518e9090db59299daf9c2
 attrs:
   origin: ai
   method: automated
