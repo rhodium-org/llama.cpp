@@ -27,16 +27,16 @@ def attn():
     n = os.path.getsize(f"{D}/3.k") // (2 * 128 * 2); s = []; H = 12; ch = -(-n // 64); print("cells", n)
     for l in L:
         s += [f"buf {l}.{e} 4 {D}/{l}.{e}" for e in ("ki", "v", "q")] + [f"buf {l}.s {4 * n * H}", f"buf {l}.i {4 * n * H}", f"buf {l}.w {4 * n * H}", f"buf {l}.n 64", f"buf {l}.t 64", f"buf {l}.a {H * ch * 512}", f"buf {l}.o {H * 512}"]
-    # *_g: heads that share keys (and, if exact, values) read them once together
-    arms = [("exact", 0, 0), ("exact_g", 0, 0), ("drop_0.001", 1, .001), ("sample_0.001", 2, .001), ("sample_0.001_g", 2, .001), ("sample_0.01_g", 2, .01), ("sample_0.05_g", 2, .05)]
+    # *_g: heads that share keys (and, if exact, values) read them once together; exact_g<n>: n tokens per group instead of 64
+    arms = [("exact", 0, 0), ("exact_g", 0, 0), ("exact_g256", 0, 0), ("exact_g1024", 0, 0), ("drop_0.001", 1, .001), ("sample_0.001", 2, .001), ("sample_0.001_g", 2, .001), ("sample_0.01_g", 2, .01), ("sample_0.05_g", 2, .05)]
     for l in L: k = np.fromfile(f"{D}/{l}.k", np.float16).reshape(2, n, 32, 4); np.pad(k, ((0, 0), (0, -n % 16), (0, 0), (0, 0))).reshape(2, -1, 16, 32, 4).transpose(0, 1, 3, 2, 4).tofile(f"{D}/{l}.ki")
     for rnd in range(2):
         for name, mode, cut in arms:
             for l in L:
-                g = name.endswith("_g"); s.append(f"pass score_g {ch} 2 1 {l}.ki,{l}.q,{l}.s i:{n} i:{H} i:2 i:32" if g else f"pass score {ch} {H} 1 {l}.ki,{l}.q,{l}.s i:{n} i:{H} i:2 i:32")
+                g = "_g" in name; cs = int(name.split("_g")[1] or 64) if g and mode == 0 else 64; s.append(f"pass score_g {ch} 2 1 {l}.ki,{l}.q,{l}.s i:{n} i:{H} i:2 i:32" if g else f"pass score {ch} {H} 1 {l}.ki,{l}.q,{l}.s i:{n} i:{H} i:2 i:32")
                 s.append(f"pass soft {H} 1 1 {l}.s,{l}.i,{l}.w,{l}.n,{l}.t i:{n} i:{mode} f:{cut} i:{l}")
-                s.append(f"pass accum_g {ch} 2 1 {l}.v,{l}.w,{l}.a i:{n} i:{H} i:2 i:32" if g and mode == 0 else f"pass accum {ch} {H} 1 {l}.v,{l}.i,{l}.w,{l}.n,{l}.a i:{n} i:{H} i:2 i:32 i:{mode}")
-                s.append(f"pass final {H} 1 1 {l}.a,{l}.w,{l}.n,{l}.t,{l}.o i:{n} i:{H} i:2 i:32 i:{mode}")
+                s.append(f"pass accum_g {-(-n // cs)} 2 1 {l}.v,{l}.w,{l}.a i:{n} i:{H} i:2 i:32 i:{cs}" if g and mode == 0 else f"pass accum {ch} {H} 1 {l}.v,{l}.i,{l}.w,{l}.n,{l}.a i:{n} i:{H} i:2 i:32 i:{mode}")
+                s.append(f"pass final {H} 1 1 {l}.a,{l}.w,{l}.n,{l}.t,{l}.o i:{n} i:{H} i:2 i:32 i:{mode} i:{cs}")
             s.append(f"run {name} {REPS}")
             if not rnd: s += [f"out {l}.o o/{l}.{name}" for l in L] + [f"out {l}.n o/{l}.{name}.n" for l in L]
     go("attn", s); ref = {}

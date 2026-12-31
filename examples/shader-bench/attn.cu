@@ -55,15 +55,15 @@ __global__ void accum(const ushort4 * __restrict__ V, const u32 * __restrict__ I
     A[(h*CHUNKS + k)*D4 + c] = a;
 }
 // blocks (chunks, G) of 32
-__global__ void accum_g(const ushort4 * __restrict__ V, const float * __restrict__ W, float4 * __restrict__ A, u32 n) {
-    const u32 c = threadIdx.x, k = blockIdx.x, g = blockIdx.y, end = min(n, k*64 + 64); float4 a[R] = {};
-    for (u32 j = k*64; j < end; ++j) { const float4 v = f16(V[(g*n + j)*D4 + c]); for (u32 h = 0; h < R; ++h) { mad(a[h], W[(g*R + h)*n + j], v); } }
-    for (u32 h = 0; h < R; ++h) { A[((g*R + h)*CHUNKS + k)*D4 + c] = a[h]; }
+__global__ void accum_g(const ushort4 * __restrict__ V, const float * __restrict__ W, float4 * __restrict__ A, u32 n, u32 cs) {
+    const u32 c = threadIdx.x, k = blockIdx.x, g = blockIdx.y, end = min(n, k*cs + cs); float4 a[R] = {};
+    for (u32 j = k*cs; j < end; ++j) { const float4 v = f16(V[(g*n + j)*D4 + c]); for (u32 h = 0; h < R; ++h) { mad(a[h], W[(g*R + h)*n + j], v); } }
+    for (u32 h = 0; h < R; ++h) { A[((g*R + h)*((n + cs - 1)/cs) + k)*D4 + c] = a[h]; }
 }
 // blocks (H) of 32
-__global__ void final_(const float4 * __restrict__ A, const float * __restrict__ W, const u32 * __restrict__ N, const float * __restrict__ T, float4 * __restrict__ O, u32 n, u32 mode) {
-    __shared__ float part[32]; const u32 c = threadIdx.x, h = blockIdx.x, e = (N[h] + 63)/64; float4 a = {};
-    for (u32 k = 0; k < e; ++k) { mad(a, 1.0f, A[(h*CHUNKS + k)*D4 + c]); }
+__global__ void final_(const float4 * __restrict__ A, const float * __restrict__ W, const u32 * __restrict__ N, const float * __restrict__ T, float4 * __restrict__ O, u32 n, u32 mode, u32 cs) {
+    __shared__ float part[32]; const u32 c = threadIdx.x, h = blockIdx.x, e = (N[h] + cs - 1)/cs; float4 a = {};
+    for (u32 k = 0; k < e; ++k) { mad(a, 1.0f, A[(h*((n + cs - 1)/cs) + k)*D4 + c]); }
     float t = T[h];
     if (mode != 0) { float s = 0; for (u32 j = c; j < N[h]; j += 32) { s += W[h*n + j]; } part[c] = s; __syncthreads(); s = 0; for (u32 j = 0; j < 32; ++j) { s += part[j]; } t = s; }
     O[h*D4 + c] = make_float4(a.x/t, a.y/t, a.z/t, a.w/t);
