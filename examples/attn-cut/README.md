@@ -45,6 +45,9 @@ between sampling and dropping all point the same way but are too small for 16 co
 
 - All keys are still scored, so the time still grows with the conversation, only more slowly.
 - Single new tokens on the CPU only. Prompts are read with the exact attention. With layers on a GPU leave it off.
+- The exact attention of the CPU backend, which the times above are compared with, reads the keys and values again for every query head,
+  also where 6 heads share them. An exact version that reads them once for all 6 was much faster on a GPU (../shader-bench); on the CPU it
+  is untested, and the gain of the cut over it would be smaller.
 - F16 and Q8_0 caches, head sizes that are a multiple of 32. Everything else keeps the normal attention.
 - One model and one CPU.
 
