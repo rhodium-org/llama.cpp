@@ -130,3 +130,10 @@ normative = false
 attrs.origin = { type = "enum", values = ["human", "ai", "hybrid"] }
 
 # added twice
+
+# the experiments behind the requirements, pinned: a finding that changes there shows here only when the pin moves
+[[sources]]
+namespace = "evidence"
+url = "https://github.com/rhodium-org/llm-sampling-study"
+ref = "v1.0.1"
+subdir = "idd"

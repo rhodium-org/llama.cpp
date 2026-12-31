@@ -9,6 +9,9 @@ links:
 - target: INT-0001
   type: derives_from
   stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+- target: evidence:FND-0011
+  type: supported_by
+  stamp: sha256:50cc9c8f56956c3f3caa7b601d458311e7dbc06a0bfc32756ddbe071f37a7f08
 attrs:
   priority: must
   origin: ai

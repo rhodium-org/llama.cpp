@@ -15,6 +15,9 @@ links:
   stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
 - target: RSK-0006
   type: mitigates
+- target: evidence:FND-0015
+  type: supported_by
+  stamp: sha256:8aeabded3c79ab556e8641b0fa880505ba93aa7c193a787f31fed59b90c6dea6
 attrs:
   priority: must
   origin: ai

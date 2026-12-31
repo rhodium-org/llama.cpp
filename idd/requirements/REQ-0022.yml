@@ -25,6 +25,12 @@ links:
 - target: RSK-0001
   type: mitigates
   stamp: sha256:ab1dee729f94e035a6c2ec65bd334dd48b4c048a5d54c2e0cb96481336c147c9
+- target: evidence:FND-0024
+  type: supported_by
+  stamp: sha256:520403502c94c57a29df1177e547431be6399ec65fac5737f6115ad6f49be2c4
+- target: evidence:FND-0023
+  type: supported_by
+  stamp: sha256:130d6c850c2d1b5d0e80727b7020362858f6eb787a6d490c2f64f06189d6e708
 attrs:
   priority: must
   origin: hybrid
