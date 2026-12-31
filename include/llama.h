@@ -424,6 +424,8 @@ extern "C" {
                                // needs extra memory, best from an F16 model, negative = off [EXPERIMENTAL]
         float   attn_cut;              // one new token on the CPU: read only the values with at least this share (0..1) of the attention
                                // weight of a head, negative = off [EXPERIMENTAL]
+        float   attn_blocks;           // one new token on the CPU: read this share (0..1] of the past in random blocks, guided by where the
+                               // attention was before, 1 = read everything, exact, negative = off [EXPERIMENTAL]
 
         // Abort callback
         // if it returns true, execution of llama_decode() will be aborted

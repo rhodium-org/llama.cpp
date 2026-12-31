@@ -1,6 +1,7 @@
 // Compares attention cuts on long conversations. Every conversation is read once with the exact attention, then each
 // configuration continues from the same saved state, so that only generation differs.
-// Each input line: number of tokens to read, then the token ids. Config: exact, the cut (0.001) or the cut with sampling (0.001s)
+// Each input line: number of tokens to read, then the token ids. Config: exact, the cut (0.001), the cut with sampling (0.001s)
+// or guided blocks with the share to read (b0.25, b1 = exact)
 // Output lines: config, conversation, median ms, tokens chosen as the first config at each place, tokens of the free reply
 
 #include "llama.h"
@@ -61,7 +62,9 @@ int main(int argc, char ** argv) {
         cp.n_threads_batch = env("N_THREADS_BATCH", n_thr);
         cp.type_k = cp.type_v = type;
         cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
-        if (c != "exact") {
+        if (c[0] == 'b') {
+            cp.attn_blocks = atof(c.c_str() + 1);
+        } else if (c != "exact") {
             cp.attn_cut = atof(c.c_str());
             cp.attn_cut_sample = c.back() == 's';
         }

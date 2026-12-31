@@ -2446,6 +2446,7 @@ struct llama_context_params common_context_params_to_llama(const common_params &
     cparams.ffn_coarse        = params.ffn_coarse;
     cparams.attn_cut          = params.attn_cut;
     cparams.attn_cut_sample   = params.attn_cut_sample;
+    cparams.attn_blocks       = params.attn_blocks;
     cparams.swa_full          = params.swa_full;
     cparams.kv_unified        = params.kv_unified;
 

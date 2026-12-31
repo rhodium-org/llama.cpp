@@ -1,6 +1,7 @@
 #include "llama-graph.h"
 
 #include "llama-output-elim.h"
+#include "llama-attn-blocks.h"
 #include "llama-attn-cut.h"
 #include "llama-ffn-coarse.h"
 #include "llama-impl.h"
@@ -3517,6 +3518,9 @@ ggml_tensor * llm_graph_context::build_attn_mha(
 
         ggml_tensor * cut = cparams.attn_cut && !kv_rows && !bias && !sinks && !v_mla && !v_scale && !hparams.attn_soft_cap && hparams.f_max_alibi_bias == 0.0f ?
             cparams.attn_cut->build(ctx0, q, k, v, kq_mask, kq_scale) : nullptr;
+        if (cparams.attn_blocks && !kv_rows && !bias && !sinks && !v_mla && !v_scale && !hparams.attn_soft_cap && hparams.f_max_alibi_bias == 0.0f) {
+            cut = cparams.attn_blocks->build(ctx0, q, k, v, kq_mask, kq_scale, il);
+        }
         if (cut) {
             // one new token: [n_embd_head, n_head]
             cut = ggml_reshape_2d(ctx0, cut, cut->ne[0]*cut->ne[1], 1);

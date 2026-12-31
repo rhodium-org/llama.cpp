@@ -1,0 +1,163 @@
+// the implementation is included to reach its static functions
+#include "../src/llama-attn-blocks.cpp"
+
+#include "ggml-cpu.h"
+
+#include <random>
+
+#undef NDEBUG
+#include <cassert>
+
+static const int64_t D = 64, H = 12, KV = 2, G = H/KV, N_MAX = 2048;
+
+struct cache {
+    ggml_type type;
+    std::vector<char>  k, v;        // [cell][kv head][D]
+    std::vector<float> fk, fv;
+    size_t row;
+    explicit cache(ggml_type t, uint32_t seed) : type(t), fk(N_MAX*KV*D), fv(N_MAX*KV*D), row(ggml_row_size(t, D)) {
+        std::mt19937 rng(seed);
+        std::normal_distribution<float> n;
+        for (auto & x : fk) { x = n(rng); }
+        for (auto & x : fv) { x = n(rng) + 1.0f; }
+        const std::pair<std::vector<float> *, std::vector<char> *> both[] = { { &fk, &k }, { &fv, &v } };
+        for (auto [f, b] : both) {
+            b->resize(row*KV*N_MAX);
+            ggml_quantize_chunk(t, f->data(), b->data(), 0, N_MAX*KV, D, nullptr);
+            for (int64_t i = 0; i < N_MAX*KV; ++i) { ggml_get_type_traits(t)->to_float(b->data() + i*row, f->data() + i*D, D); }
+        }
+    }
+};
+
+static const float SCALE = 0.5f;
+
+// n visible cells of a cache with n_cells cells
+static std::vector<float> run(const llama_attn_blocks & a, cache & c, std::vector<float> & q, int64_t n, int64_t n_cells, int n_threads, const std::vector<int64_t> & hidden = {}) {
+    std::vector<ggml_fp16_t> m(n_cells, ggml_fp32_to_fp16(0.0f));
+    for (int64_t i = n; i < n_cells; ++i) { m[i] = ggml_fp32_to_fp16(-INFINITY); }
+    for (int64_t i : hidden) { m[i] = ggml_fp32_to_fp16(-INFINITY); }
+    ggml_init_params ip = { 16u << 20, nullptr, true };
+    ggml_context * ctx = ggml_init(ip);
+    ggml_tensor * tq = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, D, H, 1);
+    ggml_tensor * tk = ggml_new_tensor_3d(ctx, c.type, D, KV, n_cells), * tv = ggml_new_tensor_3d(ctx, c.type, D, KV, n_cells);
+    ggml_tensor * tm = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, n_cells, 1);
+    auto perm = [&](ggml_tensor * t, void * data) { t->data = data; ggml_tensor * p = ggml_permute(ctx, t, 0, 2, 1, 3); p->data = data; return p; };
+    tm->data = m.data();
+    ggml_tensor * out = a.build(ctx, perm(tq, q.data()), perm(tk, c.k.data()), perm(tv, c.v.data()), tm, SCALE, 0);
+    assert(out);
+    std::vector<float> parts(ggml_nelements(out->src[0])), res(H*D);
+    out->src[0]->data = parts.data();
+    out->data = res.data();
+    ggml_cgraph * gf = ggml_new_graph(ctx);
+    ggml_build_forward_expand(gf, out);
+    ggml_cplan pl = ggml_graph_plan(gf, n_threads, nullptr);
+    std::vector<uint8_t> work(pl.work_size + 64);
+    pl.work_data = work.data();
+    assert(ggml_graph_compute(gf, &pl) == GGML_STATUS_SUCCESS);
+    ggml_free(ctx);
+    return res;
+}
+
+static std::vector<double> exact(const cache & c, const std::vector<float> & q, int64_t n, const std::vector<int64_t> & hidden = {}) {
+    std::vector<double> o(H*D, 0.0);
+    for (int64_t h = 0; h < H; ++h) {
+        std::vector<double> w(n);
+        double sum = 0.0;
+        for (int64_t i = 0; i < n; ++i) {
+            double s = 0.0;
+            for (int64_t j = 0; j < D; ++j) { s += (double) q[h*D + j]*c.fk[(i*KV + h/G)*D + j]; }
+            w[i] = std::find(hidden.begin(), hidden.end(), i) == hidden.end() ? std::exp(s*SCALE) : 0.0;
+            sum += w[i];
+        }
+        for (int64_t i = 0; i < n; ++i) { for (int64_t j = 0; j < D; ++j) { o[h*D + j] += w[i]/sum*c.fv[(i*KV + h/G)*D + j]; } }
+    }
+    return o;
+}
+
+template<class T> static double err(const std::vector<T> & a, const std::vector<double> & b) {
+    double x = 0.0, y = 0.0;
+    for (size_t i = 0; i < b.size(); ++i) { x += (a[i] - b[i])*(a[i] - b[i]); y += b[i]*b[i]; }
+    return std::sqrt(x/y);
+}
+
+int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    std::mt19937 rng(1);
+    std::normal_distribution<float> gauss;
+
+    // draws follow the probabilities, and weighted sums have the right mean
+    {
+        std::vector<float> u(100), x(100);
+        for (auto & a : u) { a = std::pow(rng()/4294967296.0f, 4.0f) + 0.02f; }
+        for (auto & a : x) { a = rng()/4294967296.0f; }
+        double mean = 0.0, all = 0.0, n = 0.0;
+        for (float a : x) { all += a; }
+        std::vector<llama_attn_blocks::pick> p;
+        const int reps = 20000;
+        for (int r = 0; r < reps; ++r) {
+            llama_attn_blocks::draw(u, 20.0, r, p);
+            assert(p[0].block == 0 && p.size() >= 20 && p.size() <= 22);
+            n += p.size() - 1;
+            for (size_t i = 0; i < p.size(); ++i) { mean += p[i].weight*x[p[i].block]/reps; assert(i == 0 || p[i].block > p[i - 1].block); }
+        }
+        printf("draw: %.2f blocks, mean %.3f of %.3f\n", n/reps, mean, all);
+        assert(std::fabs(mean/all - 1.0) < 0.01 && std::fabs(n/reps - 20.0) < 0.1);
+    }
+
+    for (ggml_type type : { GGML_TYPE_F16, GGML_TYPE_Q8_0 }) {
+        cache c(type, 2), other(type, 3);
+        std::vector<float> q(H*D);
+
+        // everything read: exact for any length and number of threads, with hidden cells and unused cells at the end
+        llama_attn_blocks full;
+        full.share = 1.0f;
+        for (int64_t n : { 1, 31, 32, 33, 700, 1999 }) {
+            for (auto & x : q) { x = gauss(rng); }
+            for (int t : { 1, 3, 4, 7 }) {
+                assert(err(run(full, c, q, n, 2048, t), exact(c, q, n)) < 1e-4);
+                if (n > 40) { assert(err(run(full, c, q, n, 2048, t, { 0, 5, 40 }), exact(c, q, n, { 0, 5, 40 })) < 1e-4); }
+            }
+        }
+
+        // each head follows a cell that moves on by one per token; a quarter of the cells is enough to stay close,
+        // whatever the number of threads, and the first token is exact
+        auto follow = [&](cache & c, int64_t t, bool jump) {
+            for (int64_t h = 0; h < H; ++h) {
+                const int64_t at = jump ? 40 + rng()%1400 : 100 + 110*h + t;
+                for (int64_t j = 0; j < D; ++j) { q[h*D + j] = 0.6f*c.fk[(at*KV + h/G)*D + j]; }
+            }
+        };
+        llama_attn_blocks some[2];
+        some[0].share = some[1].share = 0.25f;
+        double e_walk = 0.0, e_jump = 0.0;
+        for (int64_t t = 0; t < 60; ++t) {
+            follow(c, t, false);
+            const auto a = run(some[0], c, q, 1600 + t, 2048, 4), b = run(some[1], c, q, 1600 + t, 2048, 1);
+            assert(a == b);
+            const double e = err(a, exact(c, q, 1600 + t));
+            if (t == 0) { assert(e < 1e-4); }
+            if (std::getenv("VERBOSE")) { printf("%d %.3f\n", (int) t, e); }
+            e_walk += e/60;
+        }
+        for (int64_t t = 60; t < 90; ++t) {
+            follow(c, t, true);
+            e_jump += err(run(some[0], c, q, 1600 + t, 2048, 4), exact(c, q, 1600 + t))/30;
+        }
+
+        // another conversation in the same cache, even one that looks one cell longer, is read in full
+        follow(other, 0, true);
+        assert(err(run(some[0], other, q, 1690, 2048, 4), exact(other, q, 1690)) < 1e-4);
+        // and so is the same conversation after it was cut back
+        run(some[0], other, q, 1691, 2048, 4);
+        follow(other, 0, true);
+        assert(err(run(some[0], other, q, 1500, 2048, 4), exact(other, q, 1500)) < 1e-4);
+
+        printf("%s: error with a quarter read %.4f when attention moves slowly, %.4f when it jumps\n", ggml_type_name(type), e_walk, e_jump);
+        assert(e_walk < 0.05 && e_jump > 2*e_walk);
+
+        // nothing visible gives zeros
+        const auto z = run(full, c, q, 0, 64, 2);
+        assert(std::all_of(z.begin(), z.end(), [](float x) { return x == 0.0f; }));
+    }
+    printf("OK\n");
+}

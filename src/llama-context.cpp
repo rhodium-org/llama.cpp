@@ -1,5 +1,6 @@
 #include "llama-context.h"
 
+#include "llama-attn-blocks.h"
 #include "llama-attn-cut.h"
 
 #include "ggml.h"
@@ -426,6 +427,15 @@ llama_context::llama_context(
         attn_cut->cut    = params.attn_cut;
         attn_cut->sample = params.attn_cut_sample;
         cparams.attn_cut = attn_cut.get();
+    }
+
+    if (params.attn_blocks >= 0.0f) {
+        if (params.attn_cut >= 0.0f) {
+            throw std::runtime_error("attn_blocks and attn_cut cannot be used together");
+        }
+        attn_blocks = std::make_unique<llama_attn_blocks>();
+        attn_blocks->share  = params.attn_blocks;
+        cparams.attn_blocks = attn_blocks.get();
     }
 
     if (params.n_output_elim > 0 && model.output != nullptr) {
@@ -5455,6 +5465,7 @@ llama_context_params llama_context_default_params() {
         /*.output_elim_optimism        =*/ -1.0f,
         /*.ffn_coarse                  =*/ -1.0f,
         /*.attn_cut                    =*/ -1.0f,
+        /*.attn_blocks                 =*/ -1.0f,
         /*.abort_callback              =*/ nullptr,
         /*.abort_callback_data         =*/ nullptr,
         /*.embeddings                  =*/ false,

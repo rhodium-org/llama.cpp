@@ -3146,6 +3146,16 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_env("LLAMA_ARG_ATTN_CUT_SAMPLE"));
     add_opt(common_arg(
+        {"--attn-blocks"}, "SHARE",
+        "read this share (0..1] of the past tokens in random blocks, guided by where the attention was before, for single new tokens on the CPU; 1 reads everything and is exact, try 0.25 (default: off) [EXPERIMENTAL]",
+        [](common_params & params, const std::string & value) {
+            params.attn_blocks = std::stof(value);
+            if (!(params.attn_blocks > 0.0f && params.attn_blocks <= 1.0f)) {
+                throw std::invalid_argument("--attn-blocks must be above 0 and at most 1");
+            }
+        }
+    ).set_env("LLAMA_ARG_ATTN_BLOCKS"));
+    add_opt(common_arg(
         {"--output-elim-optimism"}, "I",
         "with --output-elim: keep the tokens whose response exceeds the critical response (1 + I*r_b)/(2 + I - r_b), larger keeps more, try 10000 (default: keep a fixed number of tokens) [EXPERIMENTAL]",
         [](common_params & params, const std::string & value) {
