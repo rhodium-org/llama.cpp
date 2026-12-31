@@ -181,8 +181,9 @@ static void test_kernels(ggml_backend_t card, ggml_backend_t cpu) {
                     double y = 0.0, z = 0.0;
                     for (size_t i = 0; i < a.shares.size(); ++i) { y = std::max(y, std::abs((double) a.shares[i] - e.shares[i])); z = std::max(z, (double) e.shares[i]); }
                     const bool same = memcmp(a.out.data(), b.out.data(), a.out.size()*sizeof(float)) == 0;
-                    if (!(x < 1e-5 && y < 5e-3 && same)) { printf("size %d, %d heads on %d, %d chats, %s, %s, %s: error %.1e, shares %.1e of up to %.2f, %s without the report\n", (int) s.d, (int) (s.g*s.kv), (int) s.kv, (int) s.chats, ggml_type_name(type), lists ? "lists" : "parts", all ? "all" : "some", x, y, z, same ? "same" : "NOT THE SAME"); }
-                    assert(x < 1e-5 && y < 5e-3 && same && z > 0.05);
+                    const double limit = type == GGML_TYPE_F16 ? 1e-5 : 1e-4; // the engine rounds the query to 8 bits for a Q8_0 memory
+                    if (!(x < limit && y < 5e-3 && same)) { printf("size %d, %d heads on %d, %d chats, %s, %s, %s: error %.1e, shares %.1e of up to %.2f, %s without the report\n", (int) s.d, (int) (s.g*s.kv), (int) s.kv, (int) s.chats, ggml_type_name(type), lists ? "lists" : "parts", all ? "all" : "some", x, y, z, same ? "same" : "NOT THE SAME"); }
+                    assert(x < limit && y < 5e-3 && same && z > 0.05);
                     worst_out = std::max(worst_out, x); worst_share = std::max(worst_share, y);
                     n++;
                 }
