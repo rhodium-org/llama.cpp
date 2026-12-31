@@ -1,0 +1,13 @@
+uid: REQ-0011
+type: requirement
+status: proposed
+title: Give the same result for the same input
+text: Neither the number of threads nor a second run changes a reply.
+normative: true
+links:
+- target: INT-0003
+  type: derives_from
+  stamp: sha256:844c4baed0f3d0300881fe3fb428ad9bff4cb432de475cd6d1b4f823c8e4d3d2
+attrs:
+  priority: should
+  origin: ai

@@ -1,0 +1,13 @@
+uid: TEST-0015
+type: test
+status: proposed
+title: No issue or pull request of the main project comes from this fork without
+  a decision
+text: Reading its open and closed requests.
+normative: false
+links:
+- target: REQ-0018
+  type: verifies
+  stamp: sha256:c2cfc1530762aea8afd3ebf2a8302e542bf77b64ad39282ad3dcff5023681d6b
+attrs:
+  origin: ai

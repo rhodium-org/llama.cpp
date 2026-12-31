@@ -1,0 +1,12 @@
+uid: TEST-0009
+type: test
+status: proposed
+title: Blind readings cover every reply and a hidden copy
+text: The readings and their tallies in the study.
+normative: false
+links:
+- target: REQ-0012
+  type: verifies
+  stamp: sha256:e8c5716c53c596529ca6eaf8fc317b9336f1a5cd835b490d8d4ab1231b459541
+attrs:
+  origin: ai

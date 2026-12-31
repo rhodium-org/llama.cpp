@@ -1,0 +1,9 @@
+uid: INT-0002
+type: intent
+status: proposed
+title: Stay close to the main project
+text: Its improvements keep reaching this fork, and what proves itself here is small
+  enough to be offered back.
+normative: false
+attrs:
+  origin: ai

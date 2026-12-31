@@ -1,0 +1,9 @@
+uid: ASM-0004
+type: assumption
+status: proposed
+title: Rows of keys and values are laid out as today
+text: F16 rows are plain; Q8_0 rows are blocks of a 16-bit scale and 32 signed bytes;
+  cells lie at a fixed distance.
+normative: true
+attrs:
+  origin: ai

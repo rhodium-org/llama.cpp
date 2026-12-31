@@ -1,0 +1,9 @@
+uid: QST-0004
+type: question
+status: proposed
+title: Which model should stand for long contexts?
+text: The models used were trained for 32768 tokens. Replies at 60000 or 120000 tokens
+  need another one.
+normative: false
+attrs:
+  origin: ai

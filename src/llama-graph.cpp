@@ -3516,8 +3516,8 @@ ggml_tensor * llm_graph_context::build_attn_mha(
             v = ggml_cast(ctx0, v, GGML_TYPE_F16);
         }
 
-        ggml_tensor * cut = cparams.attn_cut && !kv_rows && !bias && !sinks && !v_mla && !v_scale && !hparams.attn_soft_cap && hparams.f_max_alibi_bias == 0.0f ?
-            cparams.attn_cut->build(ctx0, q, k, v, kq_mask, kq_scale) : nullptr;
+        ggml_tensor * cut = cparams.attn_cut && !bias && !sinks && !v_mla && !v_scale && !hparams.attn_soft_cap && hparams.f_max_alibi_bias == 0.0f ?
+            cparams.attn_cut->build(ctx0, q, k, v, kq_mask, kv_rows, kq_scale) : nullptr;
         if (cparams.attn_blocks && !bias && !sinks && !v_mla && !v_scale && !hparams.attn_soft_cap && hparams.f_max_alibi_bias == 0.0f) {
             cut = cparams.attn_blocks->build(ctx0, q, k, v, kq_mask, kv_rows, kq_scale, il);
         }

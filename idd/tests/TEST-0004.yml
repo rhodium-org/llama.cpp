@@ -1,0 +1,13 @@
+uid: TEST-0004
+type: test
+status: proposed
+title: Blocks decline what they do not cover
+text: 'tests/test-attn-blocks.cpp: several tokens at once, other and mixed formats,
+  several row lists.'
+normative: false
+links:
+- target: REQ-0003
+  type: verifies
+  stamp: sha256:db0ecd7b0da3555047c40c82b0f88fa8cec21b8d173ed69876e22b4921aeb054
+attrs:
+  origin: ai

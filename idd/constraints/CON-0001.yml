@@ -1,0 +1,8 @@
+uid: CON-0001
+type: constraint
+status: proposed
+title: The MIT licence
+text: Code taken from others keeps its notice and is credited.
+normative: true
+attrs:
+  origin: ai

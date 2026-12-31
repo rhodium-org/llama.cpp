@@ -1,0 +1,12 @@
+uid: TEST-0007
+type: test
+status: proposed
+title: Draws follow their probabilities and the weighted mean is right
+text: tests/test-attn-blocks.cpp, 20000 draws.
+normative: false
+links:
+- target: REQ-0009
+  type: verifies
+  stamp: sha256:b8cd54053c19f04c4e4a823b85a28fffe86156778ae49d82e7fbb469ac2c6388
+attrs:
+  origin: ai

@@ -1,0 +1,13 @@
+uid: REQ-0015
+type: requirement
+status: proposed
+title: Run the engine's own tests after touching shared code
+text: The full set for the changed operation, comparing against the reference path.
+normative: true
+links:
+- target: RSK-0001
+  type: mitigates
+  stamp: sha256:ab1dee729f94e035a6c2ec65bd334dd48b4c048a5d54c2e0cb96481336c147c9
+attrs:
+  priority: must
+  origin: ai

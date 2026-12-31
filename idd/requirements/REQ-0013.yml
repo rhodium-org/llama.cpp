@@ -1,0 +1,16 @@
+uid: REQ-0013
+type: requirement
+status: proposed
+title: Compare with the best exact method and with the stock engine
+text: On the same machine, whole tokens as well as the part that was changed.
+normative: true
+links:
+- target: RSK-0004
+  type: mitigates
+  stamp: sha256:7c89e522d65e5bf47c0bbf1a9fc5a8fa07e50098623e77d7321086664b6fb0c9
+- target: INT-0003
+  type: derives_from
+  stamp: sha256:844c4baed0f3d0300881fe3fb428ad9bff4cb432de475cd6d1b4f823c8e4d3d2
+attrs:
+  priority: must
+  origin: ai

@@ -1,0 +1,12 @@
+uid: TEST-0013
+type: test
+status: proposed
+title: The diff against the main project is mostly new files
+text: git diff --stat against the merge base.
+normative: false
+links:
+- target: REQ-0016
+  type: verifies
+  stamp: sha256:59b8443b47f68d8ccc08eb162704972aa3ef434c19db8c82f30f12dc37f60f49
+attrs:
+  origin: ai

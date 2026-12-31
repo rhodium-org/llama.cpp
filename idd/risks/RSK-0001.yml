@@ -1,0 +1,9 @@
+uid: RSK-0001
+type: risk
+status: proposed
+title: A change in the main project breaks code here unseen
+text: 'It happened: borrowed code gave wrong answers with 16-bit memory because the
+  main project had moved on.'
+normative: true
+attrs:
+  origin: ai

@@ -1,0 +1,9 @@
+uid: ASM-0002
+type: assumption
+status: proposed
+title: Attention gets its extras in fixed places
+text: Mask, sinks, row list and bias arrive as separate inputs of the attention operation.
+  A new one is ignored by our kernels until they are told of it.
+normative: true
+attrs:
+  origin: ai

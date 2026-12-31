@@ -1,0 +1,14 @@
+uid: REQ-0002
+type: requirement
+status: proposed
+title: Mean it when an option is called exact
+text: Shared reads give the same bits as the normal path. Guided blocks with a share
+  of 1 differ from a double precision result by less than 0.0001.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+attrs:
+  priority: must
+  origin: ai

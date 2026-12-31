@@ -1,0 +1,14 @@
+uid: REQ-0010
+type: requirement
+status: proposed
+title: Start afresh when a conversation is not continued
+text: The first token after another chat, a cut or a shift is computed from everything,
+  and nothing remembered survives it.
+normative: true
+links:
+- target: RSK-0003
+  type: mitigates
+  stamp: sha256:a335900080f0e594052b2b9f74473599a8d3a85b64fa4f253b4dfc26fd7adb2b
+attrs:
+  priority: must
+  origin: ai

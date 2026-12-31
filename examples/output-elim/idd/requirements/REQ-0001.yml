@@ -8,5 +8,7 @@ links:
 - target: INT-0001
   type: derives_from
   stamp: sha256:087123484bfe433e2d8176ab0878268b08ef20cceac380256ac56d26b4756e77
+- target: fork:REQ-0001
+  type: implements
 attrs:
   origin: ai

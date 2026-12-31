@@ -1,0 +1,12 @@
+uid: TEST-0014
+type: test
+status: proposed
+title: A search for private words, paths and text finds nothing
+text: Run on the full set of files before it is published.
+normative: false
+links:
+- target: REQ-0017
+  type: verifies
+  stamp: sha256:fd6ee424280a2151a1355242a0a60cfba11d1b170fa02836b7b3a515762fd3cb
+attrs:
+  origin: ai

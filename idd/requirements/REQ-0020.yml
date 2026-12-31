@@ -1,0 +1,14 @@
+uid: REQ-0020
+type: requirement
+status: proposed
+title: Show whether an improvement was used
+text: An option that cannot be used for the memory at hand says so once in the log.
+  LLAMA_ATTN_BLOCKS_STATS prints the share read and how often everything was read.
+normative: true
+links:
+- target: RSK-0005
+  type: mitigates
+  stamp: sha256:81bcfcf07cf93a9c759a9df60afa82570706d04e1388809b4e57f66231f3fb2d
+attrs:
+  priority: should
+  origin: ai

@@ -1,0 +1,17 @@
+uid: REQ-0004
+type: requirement
+status: proposed
+title: Read keys and values once for the heads that share them
+text: On the CPU, query heads that share keys and values are computed in one pass
+  over them, for one new token and for small batches.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+- target: ASM-0001
+  type: assumes
+  stamp: sha256:9979242fccb0d8e4747796f05ef75f16d0fddc3a28172327a1955cbd749c6e59
+attrs:
+  priority: must
+  origin: ai

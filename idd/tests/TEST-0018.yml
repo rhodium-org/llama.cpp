@@ -1,0 +1,29 @@
+uid: TEST-0018
+type: test
+status: proposed
+title: Whole models really use the options, in both cache modes
+text: tests/test-attn-options.cpp counts the operations in two tiny models with one
+  chat and two, F16 and Q8_0, separate and unified cache; exact options give the
+  normal logits, and a memory that is not covered is reported once.
+normative: false
+links:
+- target: REQ-0001
+  type: verifies
+  stamp: sha256:4d25355322468f5bc3f8d7e4b2417be59f9263909341c4102ecad885d34ef3fe
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:0022f22b0cfa7f3e7b1ea5d720486c45e0dcd1d9764a4b7417eefb1012f4fe4d
+- target: REQ-0003
+  type: verifies
+  stamp: sha256:db0ecd7b0da3555047c40c82b0f88fa8cec21b8d173ed69876e22b4921aeb054
+- target: REQ-0006
+  type: verifies
+  stamp: sha256:2ace9e535296699360f2acc0759f80201ca3b02a5e1660a0c469695724dac2a3
+- target: REQ-0010
+  type: verifies
+  stamp: sha256:4816fd25dbd976ea4b400aecf9fc2bdcb784084d5faff7f3ce4acfb175fc182a
+- target: REQ-0020
+  type: verifies
+  stamp: sha256:569f35e8aaa20238f2ee3d6c584be9789514e56f59a41a8a4d148d59c7a77d0a
+attrs:
+  origin: ai

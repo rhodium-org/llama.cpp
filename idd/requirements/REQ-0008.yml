@@ -1,0 +1,18 @@
+uid: REQ-0008
+type: requirement
+status: proposed
+title: Always read the start, the newest and what mattered lately
+text: The first block, the newest 32 tokens and every block that recently held 5%
+  of a head's attention, and the block after it, are read for certain, even beyond
+  the share.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+- target: RSK-0002
+  type: mitigates
+  stamp: sha256:f510adf1f60b8f995cfd2dcdb30f1c4dbbddc6f3a42689fffbb22f5eeae204b8
+attrs:
+  priority: must
+  origin: ai

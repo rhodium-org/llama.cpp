@@ -34,6 +34,7 @@ struct fa_case {
     bool      sinks;
     float     max_bias;
     float     softcap;
+    bool      rows = false; // the keys are picked from a cache of twice the size by a list per stream
 };
 
 static void fill_rand(ggml_tensor * t, std::mt19937 & rng) {
@@ -93,6 +94,7 @@ static void cpu_set_n_threads(ggml_backend_t backend, int n_threads) {
     set_n_threads(backend, n_threads);
 }
 
+// tl: verifies llama-fork/REQ-0002, llama-fork/REQ-0004, llama-fork/REQ-0005
 static bool run_case(ggml_backend_t backend, const fa_case & c, int n_threads) {
     std::mt19937 rng(1234);
 
@@ -102,13 +104,16 @@ static bool run_case(ggml_backend_t backend, const fa_case & c, int n_threads) {
     ggml_context * ctx = ggml_init(ip);
 
     ggml_tensor * q = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, c.D_k, c.n_q,  n_head,      c.ne3);
-    ggml_tensor * k = ggml_new_tensor_4d(ctx, c.type_k,      c.D_k, c.n_kv, c.n_head_kv, c.ne3);
-    ggml_tensor * v = ggml_new_tensor_4d(ctx, c.type_v,      c.D_v, c.n_kv, c.n_head_kv, c.ne3);
+    const int64_t n_cells = c.rows ? 2*c.n_kv : c.n_kv;
+    ggml_tensor * k = ggml_new_tensor_4d(ctx, c.type_k,      c.D_k, n_cells, c.n_head_kv, c.rows ? 1 : c.ne3);
+    ggml_tensor * v = ggml_new_tensor_4d(ctx, c.type_v,      c.D_v, n_cells, c.n_head_kv, c.rows ? 1 : c.ne3);
+    ggml_tensor * l = c.rows ? ggml_new_tensor_2d(ctx, GGML_TYPE_I32, c.n_kv, c.ne3) : nullptr;
     const int64_t n_mask_heads = c.mask == 2 ? n_head : 1;
     ggml_tensor * m = c.mask  ? ggml_new_tensor_4d(ctx, GGML_TYPE_F16, c.n_kv, c.n_q, n_mask_heads, c.ne3) : nullptr;
     ggml_tensor * s = c.sinks ? ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_head) : nullptr;
 
-    ggml_tensor * out = ggml_flash_attn_ext(ctx, q, k, v, m, 1.0f/sqrtf((float) c.D_k), c.max_bias, c.softcap);
+    const float scale = 1.0f/sqrtf((float) c.D_k);
+    ggml_tensor * out = l ? ggml_flash_attn_ext_rows(ctx, q, k, v, m, l, scale, c.max_bias, c.softcap) : ggml_flash_attn_ext(ctx, q, k, v, m, scale, c.max_bias, c.softcap);
     ggml_flash_attn_ext_add_sinks(out, s);
 
     ggml_cgraph * gf = ggml_new_graph(ctx);
@@ -124,6 +129,15 @@ static bool run_case(ggml_backend_t backend, const fa_case & c, int n_threads) {
     }
     if (s) {
         fill_rand(s, rng);
+    }
+
+    if (l) {
+        std::vector<int32_t> r(ggml_nelements(l));
+        for (size_t i = 0; i < r.size(); ++i) {
+            const int64_t j = i%c.n_kv;
+            r[i] = j < c.n_kv - 10 ? (int32_t) (2*j + rng()%2) : -1; // the last ones are not used
+        }
+        ggml_backend_tensor_set(l, r.data(), 0, ggml_nbytes(l));
     }
 
     cpu_set_n_threads(backend, n_threads);
@@ -146,8 +160,8 @@ static bool run_case(ggml_backend_t backend, const fa_case & c, int n_threads) {
         n_diff += memcmp(&ref[i], &grp[i], sizeof(float)) != 0;
     }
 
-    printf("  D=%lld/%lld kv_heads=%lld grp=%lld n_q=%lld n_kv=%lld ne3=%lld K=%s V=%s mask=%d sinks=%d alibi=%g softcap=%g threads=%d: %s",
-           (long long) c.D_k, (long long) c.D_v, (long long) c.n_head_kv, (long long) c.n_grp, (long long) c.n_q,
+    printf("  rows=%d D=%lld/%lld kv_heads=%lld grp=%lld n_q=%lld n_kv=%lld ne3=%lld K=%s V=%s mask=%d sinks=%d alibi=%g softcap=%g threads=%d: %s",
+           c.rows, (long long) c.D_k, (long long) c.D_v, (long long) c.n_head_kv, (long long) c.n_grp, (long long) c.n_q,
            (long long) c.n_kv, (long long) c.ne3, ggml_type_name(c.type_k), ggml_type_name(c.type_v),
            c.mask, c.sinks, c.max_bias, c.softcap, n_threads, ok ? "OK\n" : "FAIL");
     if (!ok) {
@@ -209,6 +223,15 @@ int main(void) {
         }
         cases.push_back({ 256, 256, 4, 6, 1, 1536, 1, t[0], t[1], 2,     false, 0.0f, 0.0f });
         cases.push_back({ 128, 128, 4, 6, 2, 300,  1, t[0], t[1], 2,     true,  8.0f, 0.0f });
+    }
+    // row lists of a unified cache: one stream (as llama-server with one active chat) and two
+    for (const auto & t : kv_types) {
+        for (const auto & h : heads) {
+            for (int64_t n_kv : { 96, 640 }) {
+                cases.push_back({ 128, 128, h[0], h[1], 1, n_kv, 1, t[0], t[1], true, false, 0.0f, 0.0f, true });
+                cases.push_back({ 128, 128, h[0], h[1], 2, n_kv, 2, t[0], t[1], true, false, 0.0f, 0.0f, true });
+            }
+        }
     }
     // prefill-sized query block with quantized K/V (row-parallel path, not the tiled one)
     cases.push_back({ 128, 128, 4, 6, 70, 300, 1, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, true, false, 0.0f, 0.0f });

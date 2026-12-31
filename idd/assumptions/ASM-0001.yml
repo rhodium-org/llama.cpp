@@ -1,0 +1,9 @@
+uid: ASM-0001
+type: assumption
+status: proposed
+title: Keys in F16 are multiplied with a query in F32
+text: The main project keeps the query and the running sums in F32. Code written
+  for the older F16 form gives wrong results.
+normative: true
+attrs:
+  origin: ai

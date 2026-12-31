@@ -1,0 +1,19 @@
+uid: REQ-0006
+type: requirement
+status: proposed
+title: Work in the server's default mode
+text: Shared reads and guided blocks also apply when attention gets a list of rows.
+normative: true
+links:
+- target: RSK-0005
+  type: mitigates
+  stamp: sha256:81bcfcf07cf93a9c759a9df60afa82570706d04e1388809b4e57f66231f3fb2d
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+- target: ASM-0003
+  type: assumes
+  stamp: sha256:0a65af9c4bff283144271e0adfc65693fafc91ed0df854a6987963443d215c74
+attrs:
+  priority: must
+  origin: ai

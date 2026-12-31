@@ -1,0 +1,9 @@
+uid: CON-0002
+type: constraint
+status: proposed
+title: The contribution rules of the main project
+text: It accepts work done with an assistant only with disclosure and with a person
+  who answers for every line.
+normative: true
+attrs:
+  origin: ai

@@ -2,13 +2,15 @@
 #include "../src/llama-attn-blocks.cpp"
 
 #include "ggml-cpu.h"
+#include "llama.h"
 
 #include <random>
 
 #undef NDEBUG
 #include <cassert>
 
-static const int64_t D = 64, H = 12, KV = 2, G = H/KV, N_MAX = 2048;
+static const int64_t N_MAX = 2048;
+static int64_t D = 64, H = 12, KV = 2, G = H/KV; // head size, query heads, key heads, query heads per key head
 
 struct cache {
     ggml_type type;
@@ -87,7 +89,36 @@ int main() {
     std::mt19937 rng(1);
     std::normal_distribution<float> gauss;
 
+    // tl: verifies llama-fork/REQ-0001
+    {
+        const auto p = llama_context_default_params();
+        assert(p.attn_blocks < 0.0f && p.attn_cut < 0.0f && !p.attn_cut_sample && p.ffn_coarse < 0.0f && p.n_output_elim == 0);
+    }
+
+    // what is not covered is left to the normal attention: several tokens at once, other formats, different formats, off
+    // tl: verifies llama-fork/REQ-0003
+    {
+        ggml_init_params ip = { 1u << 20, nullptr, true };
+        ggml_context * ctx = ggml_init(ip);
+        auto built = [&](float share, int64_t n_tokens, ggml_type tk, ggml_type tv, ggml_type tr = GGML_TYPE_I32, int64_t n_lists = 1) {
+            llama_attn_blocks a;
+            a.share = share;
+            ggml_tensor * q = ggml_permute(ctx, ggml_new_tensor_3d(ctx, GGML_TYPE_F32, D, H, n_tokens), 0, 2, 1, 3);
+            ggml_tensor * k = ggml_permute(ctx, ggml_new_tensor_3d(ctx, tk, D, KV, 256), 0, 2, 1, 3);
+            ggml_tensor * v = ggml_permute(ctx, ggml_new_tensor_3d(ctx, tv, D, KV, 256), 0, 2, 1, 3);
+            return a.build(ctx, q, k, v, nullptr, ggml_new_tensor_2d(ctx, tr, 256, n_lists), SCALE, 0) != nullptr;
+        };
+        assert( built( 0.25f, 1, GGML_TYPE_F16,  GGML_TYPE_F16));
+        assert(!built(-1.00f, 1, GGML_TYPE_F16,  GGML_TYPE_F16));
+        assert(!built( 0.25f, 2, GGML_TYPE_F16,  GGML_TYPE_F16));
+        assert(!built( 0.25f, 1, GGML_TYPE_Q4_0, GGML_TYPE_Q4_0));
+        assert(!built( 0.25f, 1, GGML_TYPE_F16,  GGML_TYPE_Q8_0));
+        assert(!built( 0.25f, 1, GGML_TYPE_F16,  GGML_TYPE_F16, GGML_TYPE_I32, 2));
+        ggml_free(ctx);
+    }
+
     // draws follow the probabilities, and weighted sums have the right mean
+    // tl: verifies llama-fork/REQ-0009
     {
         std::vector<float> u(100), x(100);
         for (auto & a : u) { a = std::pow(rng()/4294967296.0f, 4.0f) + 0.02f; }
@@ -106,11 +137,15 @@ int main() {
         assert(std::fabs(mean/all - 1.0) < 0.01 && std::fabs(n/reps - 20.0) < 0.1);
     }
 
-    for (ggml_type type : { GGML_TYPE_F16, GGML_TYPE_Q8_0 }) {
+    // the usual sharing, no sharing, and one key head for more query heads than are computed together
+    const int64_t layouts[][3] = { { 64, 12, 2 }, { 32, 4, 4 }, { 128, 12, 1 } };
+    for (const auto & layout : layouts) for (ggml_type type : { GGML_TYPE_F16, GGML_TYPE_Q8_0 }) {
+        D = layout[0]; H = layout[1]; KV = layout[2]; G = H/KV;
         cache c(type, 2), other(type, 3);
         std::vector<float> q(H*D);
 
         // everything read: exact for any length and number of threads, with hidden cells and unused cells at the end
+        // tl: verifies llama-fork/REQ-0002
         llama_attn_blocks full;
         full.share = 1.0f;
         for (int64_t n : { 1, 31, 32, 33, 700, 1999 }) {
@@ -122,6 +157,7 @@ int main() {
         }
 
         // the same through a list of rows: this conversation shares the cache with another one, whose cells lie in between
+        // tl: verifies llama-fork/REQ-0006
         {
             const int64_t n = 700;
             std::vector<int32_t> rows(n);
@@ -133,10 +169,11 @@ int main() {
 
         // each head follows a cell that moves on by one per token; a quarter of the cells is enough to stay close,
         // whatever the number of threads, and the first token is exact
+        // tl: verifies llama-fork/REQ-0007, llama-fork/REQ-0008, llama-fork/REQ-0011
         auto follow = [&](cache & c, int64_t t, bool jump) {
             for (int64_t h = 0; h < H; ++h) {
                 const int64_t at = jump ? 40 + rng()%1400 : 100 + 110*h + t;
-                for (int64_t j = 0; j < D; ++j) { q[h*D + j] = 0.6f*c.fk[(at*KV + h/G)*D + j]; }
+                for (int64_t j = 0; j < D; ++j) { q[h*D + j] = 0.6f*64/D*c.fk[(at*KV + h/G)*D + j]; }
             }
         };
         llama_attn_blocks some[2];
@@ -159,6 +196,7 @@ int main() {
         }
 
         // another conversation in the same cache, even one that looks one cell longer, is read in full
+        // tl: verifies llama-fork/REQ-0010
         follow(other, 0, true);
         assert(err(run(some[0], other, q, 1690, 2048, 4), exact(other, q, 1690)) < 1e-4);
         // and so is the same conversation after it was cut back
@@ -166,7 +204,7 @@ int main() {
         follow(other, 0, true);
         assert(err(run(some[0], other, q, 1500, 2048, 4), exact(other, q, 1500)) < 1e-4);
 
-        printf("%s: error with a quarter read %.4f when attention moves slowly, %.4f when it jumps\n", ggml_type_name(type), e_walk, e_jump);
+        printf("%d values, %d heads on %d, %s: error with a quarter read %.4f when attention moves slowly, %.4f when it jumps\n", (int) D, (int) H, (int) KV, ggml_type_name(type), e_walk, e_jump);
         assert(e_walk < 0.05 && e_jump > 2*e_walk);
 
         // nothing visible gives zeros

@@ -1,0 +1,12 @@
+uid: TEST-0017
+type: test
+status: proposed
+title: The statistics line shows a share below 1 when blocks are used
+text: LLAMA_ATTN_BLOCKS_STATS=1 with llama-attn-cut.
+normative: false
+links:
+- target: REQ-0020
+  type: verifies
+  stamp: sha256:569f35e8aaa20238f2ee3d6c584be9789514e56f59a41a8a4d148d59c7a77d0a
+attrs:
+  origin: ai

@@ -1,0 +1,9 @@
+uid: QST-0001
+type: question
+status: proposed
+title: Should shared reads be offered to the main project?
+text: They are exact and small. Offering them needs the owner to stand for every
+  line, and another open change there touches the same code.
+normative: false
+attrs:
+  origin: ai

@@ -8968,6 +8968,7 @@ void ggml_compute_forward_top_k(
 // keys [ic_start, ic_end). The heads must share their K and V heads (GQA group): the key loop is
 // outermost, so each K/V row is read (and V converted to F32) once for all ng heads. The per-head
 // arithmetic is the same sequence of operations for any ng, so the result does not depend on ng.
+// tl: implements llama-fork/REQ-0004, llama-fork/REQ-0002, llama-fork/REQ-0006
 static void ggml_compute_forward_flash_attn_ext_f16_heads(
         const ggml_compute_params * params,
         ggml_tensor * dst,
@@ -9857,6 +9858,7 @@ static void ggml_flash_attn_ext_reduce_partials(
 
 // GGML_CPU_FA_GQA=0 disables the GQA-grouped flash attention path (read per call so it can be
 // toggled at runtime, e.g. by tests comparing both paths)
+// tl: implements llama-fork/REQ-0005
 static bool ggml_fa_gqa_enabled(void) {
     const char * env = getenv("GGML_CPU_FA_GQA");
     return env == nullptr || env[0] == '\0' || atoi(env) != 0;

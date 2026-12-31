@@ -1,0 +1,16 @@
+uid: REQ-0014
+type: requirement
+status: proposed
+title: Take one change at a time from others, read, credited and tested here
+text: Tested against this version and not the one it was written for.
+normative: true
+links:
+- target: CON-0001
+  type: derives_from
+  stamp: sha256:5cc439824fc25292c272fb66fdd054f5fdb606810510fdfe04b0c1566133edbf
+- target: RSK-0001
+  type: mitigates
+  stamp: sha256:ab1dee729f94e035a6c2ec65bd334dd48b4c048a5d54c2e0cb96481336c147c9
+attrs:
+  priority: must
+  origin: ai

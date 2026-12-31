@@ -1,0 +1,9 @@
+uid: ASM-0003
+type: assumption
+status: proposed
+title: The server shares one memory between chats
+text: llama-server uses a unified cache by default, where attention gets a list of
+  rows and not the whole cache.
+normative: true
+attrs:
+  origin: ai

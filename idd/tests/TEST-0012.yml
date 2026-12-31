@@ -1,0 +1,12 @@
+uid: TEST-0012
+type: test
+status: proposed
+title: The engine's attention tests pass
+text: test-backend-ops test -b CPU -o FLASH_ATTN_EXT, 6480 cases.
+normative: false
+links:
+- target: REQ-0015
+  type: verifies
+  stamp: sha256:d9d16c60c952d3475da6b1e5b915db512d6fca77e0f21720e71f656acbeaf4e6
+attrs:
+  origin: ai

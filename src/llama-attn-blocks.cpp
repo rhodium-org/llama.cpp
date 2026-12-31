@@ -1,5 +1,6 @@
 #include "llama-attn-blocks.h"
 
+#include "llama-attn-cut.h"
 #include "llama-impl.h"
 
 #include <algorithm>
@@ -23,6 +24,7 @@ static constexpr float   SURE     = 0.05f;
 static constexpr float   KEEP     = 0.8f; // how much of the attention a block once had is remembered per token
 
 // share of the cells that were read, printed at exit with LLAMA_ATTN_BLOCKS_STATS
+// tl: implements llama-fork/REQ-0020
 static struct attn_blocks_stats {
     std::atomic<int64_t> n_read{0}, n_all{0}, n_full{0}, n_op{0};
     const bool on = std::getenv("LLAMA_ATTN_BLOCKS_STATS") != nullptr;
@@ -31,6 +33,7 @@ static struct attn_blocks_stats {
     }
 } stats;
 
+// tl: implements llama-fork/REQ-0009, llama-fork/REQ-0011
 void llama_attn_blocks::draw(const std::vector<float> & u, double want, uint32_t seed, std::vector<pick> & out) {
     const size_t n = u.size();
     out.clear();
@@ -246,6 +249,7 @@ static void part(const view & a, const float * q, int g, const llama_attn_blocks
 }
 
 // the cells this token may look at: the whole cache, or a list of its rows
+// tl: implements llama-fork/REQ-0006
 struct cells {
     const ggml_tensor * k;
     const ggml_fp16_t * mask = nullptr;
@@ -277,6 +281,7 @@ struct cells {
 };
 
 // one cell more than the last token saw, and the same keys as far as that can be checked cheaply
+// tl: implements llama-fork/REQ-0010
 static bool continues(const llama_attn_blocks::layer & l, const cells & c) {
     return l.n_vis > 0 && c.n_vis == l.n_vis + 1 && l.print == c.hash(l.n_vis - 1);
 }
@@ -285,6 +290,7 @@ static bool continues(const llama_attn_blocks::layer & l, const cells & c) {
 static int64_t n_blocks(int64_t n) { return (n + W - 1)/W; }
 
 // which blocks to read, every thread comes to the same answer. Returns false if everything is read
+// tl: implements llama-fork/REQ-0007, llama-fork/REQ-0008
 static bool choose(const llama_attn_blocks::layer & l, const ggml_tensor * q, const cells & c, std::vector<std::vector<llama_attn_blocks::pick>> & picks) {
     const int64_t n_vis = c.n_vis, n_kv_head = c.k->ne[2], g = q->ne[2]/n_kv_head, n_old = std::max<int64_t>(0, (n_vis - N_NEWEST)/W), n_all = (n_vis + W - 1)/W;
     const double  want = (double) l.self->share*n_vis/W - (double) (n_vis - n_old*W)/W - 1.0; // block 0 and the newest are read anyway
@@ -401,14 +407,19 @@ static void op_sum(ggml_tensor * dst, int ith, int /*nth*/, void * userdata) {
     l.print = n_vis > 0 ? c.hash(n_vis - 1) : 0;
 }
 
+// tl: implements llama-fork/REQ-0003
 ggml_tensor * llama_attn_blocks::build(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask, ggml_tensor * kv_rows, float scale, int il) const {
     const bool ok = share > 0.0f && q->ne[1] == 1 && q->ne[3] == 1 && k->ne[3] == 1 && v->ne[3] == 1 && q->type == GGML_TYPE_F32 &&
         (k->type == GGML_TYPE_F16 || k->type == GGML_TYPE_Q8_0) && v->type == k->type && k->ne[2] == v->ne[2] && q->ne[2]%k->ne[2] == 0 &&
         k->nb[0] == ggml_type_size(k->type) && v->nb[0] == ggml_type_size(v->type) && k->ne[0]%32 == 0 && v->ne[0]%32 == 0 &&
         q->nb[0] == sizeof(float) && q->nb[2] == q->ne[0]*sizeof(float) &&
         (mask == nullptr || (mask->type == GGML_TYPE_F16 && mask->ne[2] == 1 && mask->ne[3] == 1)) &&
-        (kv_rows == nullptr || (kv_rows->type == GGML_TYPE_I32 && kv_rows->ne[1] == 1));
+        (kv_rows == nullptr || (kv_rows->type == GGML_TYPE_I32 && kv_rows->ne[1] == 1)) && llama_attn_cut::on_host(k) && llama_attn_cut::on_host(v);
     if (!ok) {
+        if (share > 0.0f && q->ne[1] == 1 && q->ne[3] == 1 && !warned) {
+            warned = true;
+            LLAMA_LOG_WARN("%s: attention blocks are not used for a memory of type %s on %s\n", __func__, ggml_type_name(k->type), llama_attn_cut::on_host(k) ? "the CPU" : "another device");
+        }
         return nullptr;
     }
     layer & l = layers[il];
@@ -419,5 +430,7 @@ ggml_tensor * llama_attn_blocks::build(ggml_context * ctx, ggml_tensor * q, ggml
     for (ggml_tensor * t : { mask, kv_rows }) { if (t) { read.push_back(t); sum.push_back(t); } }
     sum[0] = ggml_custom_4d(ctx, GGML_TYPE_F32, q->ne[2]*(N_PARTS*(2 + v->ne[0]) + 2*nb), 1, 1, 1, read.data(), read.size(), op_read, GGML_N_TASKS_MAX, &l);
     // same shape as ggml_flash_attn_ext: [n_v, n_head, 1]
-    return ggml_custom_4d(ctx, GGML_TYPE_F32, v->ne[0], q->ne[2], 1, 1, sum.data(), sum.size(), op_sum, 1, &l);
+    ggml_tensor * res = ggml_custom_4d(ctx, GGML_TYPE_F32, v->ne[0], q->ne[2], 1, 1, sum.data(), sum.size(), op_sum, 1, &l);
+    ggml_set_name(res, "attn_blocks");
+    return res;
 }

@@ -1,0 +1,8 @@
+uid: RSK-0003
+type: risk
+status: proposed
+title: What was remembered of one conversation steers another
+text: Guided reading remembers where attention was; in another chat that is wrong.
+normative: true
+attrs:
+  origin: ai

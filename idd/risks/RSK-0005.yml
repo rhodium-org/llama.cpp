@@ -1,0 +1,9 @@
+uid: RSK-0005
+type: risk
+status: proposed
+title: An improvement is silently not used
+text: Both attention changes stepped aside in the server's default mode, and only
+  a missing line of statistics showed it.
+normative: true
+attrs:
+  origin: ai

@@ -1,0 +1,19 @@
+uid: TEST-0002
+type: test
+status: proposed
+title: Shared and head-by-head attention give the same bits
+text: tests/test-flash-attn-gqa.cpp, 1404 combinations of formats, heads, lengths,
+  masks and threads, switching with GGML_CPU_FA_GQA.
+normative: false
+links:
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:0022f22b0cfa7f3e7b1ea5d720486c45e0dcd1d9764a4b7417eefb1012f4fe4d
+- target: REQ-0004
+  type: verifies
+  stamp: sha256:88103d254003b341e22208b0b65e4be1458d550c7dcde59139ee891a85700d9c
+- target: REQ-0005
+  type: verifies
+  stamp: sha256:68b1448799b7c066fa881510c8d74cf9091d6570b1a11b370514fcbcd41c19b4
+attrs:
+  origin: ai

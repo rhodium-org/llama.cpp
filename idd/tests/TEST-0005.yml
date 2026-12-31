@@ -1,0 +1,13 @@
+uid: TEST-0005
+type: test
+status: proposed
+title: A chat between the cells of another gives the exact result
+text: tests/test-attn-blocks.cpp through a row list; the engine's own cases with
+  kv_rows for shared reads.
+normative: false
+links:
+- target: REQ-0006
+  type: verifies
+  stamp: sha256:2ace9e535296699360f2acc0759f80201ca3b02a5e1660a0c469695724dac2a3
+attrs:
+  origin: ai

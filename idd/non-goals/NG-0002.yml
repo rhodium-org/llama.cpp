@@ -1,0 +1,9 @@
+uid: NG-0002
+type: non_goal
+status: proposed
+title: Merging other forks as a whole
+text: Single changes are taken, read and tested. Whole forks bring unrelated and
+  unreviewed work.
+normative: false
+attrs:
+  origin: ai

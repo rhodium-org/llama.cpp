@@ -1,0 +1,9 @@
+uid: INT-0001
+type: intent
+status: proposed
+title: Answer faster without changing what is said
+text: The fork looks for ways to compute less for each new token on ordinary computers,
+  and keeps those that leave the meaning of complete replies intact.
+normative: false
+attrs:
+  origin: ai

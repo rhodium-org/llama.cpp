@@ -36,5 +36,6 @@ struct llama_attn_blocks {
     };
 
 private:
+    mutable bool warned = false;
     mutable std::map<int, layer> layers; // has to live as long as the graphs
 };

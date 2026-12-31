@@ -1,0 +1,14 @@
+uid: REQ-0009
+type: requirement
+status: proposed
+title: Count a drawn block one over its probability
+text: Every block has a chance to be read, so the expected sums stay those of the
+  full attention.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+attrs:
+  priority: must
+  origin: ai

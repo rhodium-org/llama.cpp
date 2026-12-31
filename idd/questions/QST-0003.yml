@@ -1,0 +1,9 @@
+uid: QST-0003
+type: question
+status: proposed
+title: Which experiments that did not pay should stay?
+text: The coarse weights and the critical response as a cut work but gain little.
+  Keeping them costs effort at every merge.
+normative: false
+attrs:
+  origin: ai

@@ -1,0 +1,20 @@
+uid: REQ-0007
+type: requirement
+status: proposed
+title: Read a chosen share of the past in random blocks
+text: --attn-blocks SHARE reads blocks of 32 neighbouring tokens, the same for all
+  heads that share them, about SHARE of the past in all.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+- target: ASM-0004
+  type: assumes
+  stamp: sha256:f7df434b7e16730b963aa34352f4efe3051a38909f18e9855ae537f7ad96b1bb
+- target: ASM-0005
+  type: assumes
+  stamp: sha256:79de4216cd227a8d458feabc20b42a7f581a4beb5a8042539e15c703152cb66e
+attrs:
+  priority: must
+  origin: ai

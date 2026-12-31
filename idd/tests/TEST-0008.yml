@@ -1,0 +1,12 @@
+uid: TEST-0008
+type: test
+status: proposed
+title: Another chat, a cut and one that looks one cell longer are read in full
+text: tests/test-attn-blocks.cpp.
+normative: false
+links:
+- target: REQ-0010
+  type: verifies
+  stamp: sha256:4816fd25dbd976ea4b400aecf9fc2bdcb784084d5faff7f3ce4acfb175fc182a
+attrs:
+  origin: ai

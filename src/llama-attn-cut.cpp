@@ -1,5 +1,6 @@
 #include "llama-attn-cut.h"
 
+#include "ggml-backend.h"
 #include "llama-impl.h"
 
 #include <algorithm>
@@ -132,7 +133,7 @@ static const bool cut_has_avx2 = __builtin_cpu_supports("avx2") && __builtin_cpu
 #endif
 
 int64_t llama_attn_cut::compute(const float * q, const char * k, const char * v, const ggml_fp16_t * mask, float * out, float * s,
-        int64_t n, int64_t n_k, int64_t n_v, size_t nb_k, size_t nb_v, ggml_type type_k, ggml_type type_v, float scale, uint32_t seed) const {
+        int64_t n, int64_t n_k, int64_t n_v, size_t nb_k, size_t nb_v, ggml_type type_k, ggml_type type_v, float scale, uint32_t seed, const int32_t * rows) const {
 #ifdef ATTN_CUT_AVX2
     const bool simd = cut_has_avx2 && n_k%32 == 0 && n_v%32 == 0 && std::getenv("LLAMA_ATTN_CUT_REF") == nullptr;
 #else
@@ -153,12 +154,12 @@ int64_t llama_attn_cut::compute(const float * q, const char * k, const char * v,
 
     float m = -INFINITY;
     for (int64_t i = 0; i < n; ++i) {
-        const float mv = mask ? ggml_fp16_to_fp32(mask[i]) : 0.0f;
+        const float mv = rows && rows[i] < 0 ? -INFINITY : mask ? ggml_fp16_to_fp32(mask[i]) : 0.0f;
         if (mv == -INFINITY) {
             s[i] = -INFINITY;
             continue;
         }
-        const char * kr = k + i*nb_k;
+        const char * kr = k + (rows ? rows[i] : i)*nb_k;
 #ifdef ATTN_CUT_AVX2
         if (simd) {
             s[i] = (type_k == GGML_TYPE_F16 ? dot_f16(q, kr, n_k) : dot_q8(qq.data(), qs.data(), kr, n_k))*scale + mv;
@@ -185,7 +186,7 @@ int64_t llama_attn_cut::compute(const float * q, const char * k, const char * v,
     int64_t     n_read = 0;
     uint32_t    rng = seed*2654435761u | 1u;
     auto take = [&](int64_t i, float w) {
-        const char * vr = v + i*nb_v;
+        const char * vr = v + (rows ? rows[i] : i)*nb_v;
         kept += w;
         n_read++;
 #ifdef ATTN_CUT_AVX2
@@ -222,17 +223,35 @@ static struct attn_cut_stats {
     }
 } stats;
 
-ggml_tensor * llama_attn_cut::build(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask, float scale) const {
+bool llama_attn_cut::on_host(const ggml_tensor * t) {
+    const ggml_tensor * b = t->view_src ? t->view_src : t;
+    return b->buffer == nullptr || ggml_backend_buffer_is_host(b->buffer);
+}
+
+ggml_tensor * llama_attn_cut::build(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask, ggml_tensor * kv_rows, float scale) const {
     const bool ok = cut >= 0.0f && q->ne[1] == 1 && q->ne[3] == 1 && k->ne[3] == 1 && v->ne[3] == 1 && q->type == GGML_TYPE_F32 &&
         type_ok(k->type) && type_ok(v->type) && k->nb[0] == ggml_type_size(k->type) && v->nb[0] == ggml_type_size(v->type) &&
-        k->ne[0]%q8_n == 0 && v->ne[0]%q8_n == 0 && (mask == nullptr || (mask->type == GGML_TYPE_F16 && mask->ne[2] == 1));
+        k->ne[0]%q8_n == 0 && v->ne[0]%q8_n == 0 && (mask == nullptr || (mask->type == GGML_TYPE_F16 && mask->ne[2] == 1)) &&
+        (kv_rows == nullptr || (kv_rows->type == GGML_TYPE_I32 && kv_rows->ne[1] == 1)) && on_host(k) && on_host(v);
     if (!ok) {
+        if (cut >= 0.0f && q->ne[1] == 1 && q->ne[3] == 1 && !warned) {
+            warned = true;
+            LLAMA_LOG_WARN("%s: the attention cut is not used for a memory of type %s on %s\n", __func__, ggml_type_name(k->type), on_host(k) ? "the CPU" : "another device");
+        }
         return nullptr;
     }
     auto fun = [](ggml_tensor * dst, int ith, int nth, void * userdata) {
         const auto * op = (const op_data *) userdata;
-        const ggml_tensor * q = dst->src[0], * k = dst->src[1], * v = dst->src[2], * mask = dst->src[3];
-        const int64_t n = k->ne[1], n_head = q->ne[2];
+        const ggml_tensor * q = dst->src[0], * k = dst->src[1], * v = dst->src[2];
+        const ggml_fp16_t * mask = nullptr;
+        const int32_t     * rows = nullptr;
+        int64_t n = k->ne[1];
+        for (int i = 3; i < 5; ++i) { // both are optional and told apart by their type
+            const ggml_tensor * t = dst->src[i];
+            if (t && t->type == GGML_TYPE_F16) { mask = (const ggml_fp16_t *) t->data; }
+            if (t && t->type == GGML_TYPE_I32) { rows = (const int32_t *) t->data; n = t->ne[0]; }
+        }
+        const int64_t n_head = q->ne[2];
         thread_local std::vector<float> s;
         s.resize(n);
         for (int64_t h = ith; h < n_head; h += nth) {
@@ -241,13 +260,16 @@ ggml_tensor * llama_attn_cut::build(ggml_context * ctx, ggml_tensor * q, ggml_te
             memcpy(&seed, qh, 4);
             const int64_t r = op->cut->compute(qh,
                 (const char *) k->data + h/(n_head/k->ne[2])*k->nb[2], (const char *) v->data + h/(n_head/v->ne[2])*v->nb[2],
-                mask ? (const ggml_fp16_t *) mask->data : nullptr, (float *) ((char *) dst->data + h*dst->nb[1]), s.data(),
-                n, k->ne[0], v->ne[0], k->nb[1], v->nb[1], k->type, v->type, op->scale, seed + (uint32_t) h);
+                mask, (float *) ((char *) dst->data + h*dst->nb[1]), s.data(),
+                n, k->ne[0], v->ne[0], k->nb[1], v->nb[1], k->type, v->type, op->scale, seed + (uint32_t) h, rows);
             if (stats.on) { stats.n_read += r; stats.n_all += n; }
         }
     };
     op_data * op = &ops.emplace(scale, op_data{ this, scale }).first->second;
-    ggml_tensor * args[] = { q, k, v, mask };
+    std::vector<ggml_tensor *> args = { q, k, v };
+    for (ggml_tensor * t : { mask, kv_rows }) { if (t) { args.push_back(t); } }
     // same shape as ggml_flash_attn_ext: [n_v, n_head, 1]
-    return ggml_custom_4d(ctx, GGML_TYPE_F32, v->ne[0], q->ne[2], 1, 1, args, mask ? 4 : 3, fun, GGML_N_TASKS_MAX, op);
+    ggml_tensor * res = ggml_custom_4d(ctx, GGML_TYPE_F32, v->ne[0], q->ne[2], 1, 1, args.data(), args.size(), fun, GGML_N_TASKS_MAX, op);
+    ggml_set_name(res, "attn_cut");
+    return res;
 }

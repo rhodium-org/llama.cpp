@@ -1,0 +1,14 @@
+uid: REQ-0017
+type: requirement
+status: proposed
+title: Publish nothing private
+text: Text, paths and names from the owner's computer stay out of commits, checked
+  before each new body of files.
+normative: true
+links:
+- target: CON-0003
+  type: derives_from
+  stamp: sha256:603c2afd7404a8d6aac318a2513040556b9a489c48b630145bb408d0de5751cc
+attrs:
+  priority: must
+  origin: ai

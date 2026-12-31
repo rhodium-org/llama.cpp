@@ -98,3 +98,8 @@ rejected    = ["proposed", "deleted"]
 filter = "item.type = 'requirement' AND item.status <> 'deleted'"
 needs = "incoming:verifies"
 severity = "warning"
+
+# why this experiment exists is said once, in the graph of the fork
+[[sources]]
+namespace = "fork"
+path = "../../../idd"

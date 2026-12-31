@@ -1,0 +1,9 @@
+uid: ASM-0005
+type: assumption
+status: proposed
+title: Custom operations run one after the other
+text: Every thread takes part in a custom operation and all have finished before
+  the next one starts.
+normative: true
+attrs:
+  origin: ai

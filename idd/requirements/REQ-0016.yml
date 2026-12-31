@@ -1,0 +1,13 @@
+uid: REQ-0016
+type: requirement
+status: proposed
+title: Keep changes in files of their own
+text: The main project's files only get the hooks, so that merges stay small.
+normative: true
+links:
+- target: INT-0002
+  type: derives_from
+  stamp: sha256:1b2d3861cc278291ab81f00c21c33a35f928d8866500be1f850b85fa1b3fb334
+attrs:
+  priority: should
+  origin: ai

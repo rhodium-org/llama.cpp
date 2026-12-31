@@ -1,0 +1,21 @@
+uid: REQ-0003
+type: requirement
+status: proposed
+title: Keep the normal attention where a method does not apply
+text: Prompts, other number formats, keys and values on another device, biases and
+  scaled or capped attention take the main project's path, not an error and not a
+  wrong result.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+- target: RSK-0001
+  type: mitigates
+  stamp: sha256:ab1dee729f94e035a6c2ec65bd334dd48b4c048a5d54c2e0cb96481336c147c9
+- target: ASM-0002
+  type: assumes
+  stamp: sha256:b3cb6da9ec65df0b48aa6fee14d6c7a4b95040b17f423a15f4f540f66e756635
+attrs:
+  priority: must
+  origin: ai

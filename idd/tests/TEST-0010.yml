@@ -1,0 +1,12 @@
+uid: TEST-0010
+type: test
+status: proposed
+title: Every result table names the stock engine
+text: Reading the tables of examples/*/README.md and the study.
+normative: false
+links:
+- target: REQ-0013
+  type: verifies
+  stamp: sha256:6f1be747efeaab05e4133851d1019a3d13654b33cc7fc21025017230f48d42dc
+attrs:
+  origin: ai

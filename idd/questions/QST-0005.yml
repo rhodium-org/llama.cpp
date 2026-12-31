@@ -1,0 +1,9 @@
+uid: QST-0005
+type: question
+status: proposed
+title: Should guided blocks also help several chats at once?
+text: Today they help while one chat goes on. Chats that take turns are read in full,
+  and chats computed together take the exact shared reads.
+normative: false
+attrs:
+  origin: ai

@@ -1,0 +1,8 @@
+uid: QST-0002
+type: question
+status: proposed
+title: How much loss is acceptable for how much speed?
+text: Decides whether guided blocks may ever be on by default, and at which share.
+normative: false
+attrs:
+  origin: ai

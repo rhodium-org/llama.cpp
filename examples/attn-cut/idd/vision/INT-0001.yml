@@ -6,5 +6,8 @@ text: Attention weights are positive and add up to one, so most of the past valu
   can be skipped or sampled without the cancelling that makes sampled weight sums
   useless.
 normative: false
+links:
+- target: fork:INT-0001
+  type: derives_from
 attrs:
   origin: ai

@@ -1,0 +1,13 @@
+uid: TEST-0003
+type: test
+status: proposed
+title: A share of 1 matches double precision
+text: tests/test-attn-blocks.cpp, F16 and Q8_0, six lengths, four numbers of threads,
+  hidden cells.
+normative: false
+links:
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:0022f22b0cfa7f3e7b1ea5d720486c45e0dcd1d9764a4b7417eefb1012f4fe4d
+attrs:
+  origin: ai
