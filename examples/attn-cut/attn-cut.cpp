@@ -2,11 +2,13 @@
 // configuration continues from the same saved state, so that only generation differs.
 // Each input line: number of tokens to read, then the token ids. Config: exact, the cut (0.001), the cut with sampling (0.001s)
 // or guided blocks with the share to read (b0.25, b1 = exact), or the exact attention with another number of threads (t3): that
-// changes nothing but the rounding, and still many replies. It is the yardstick for all the others
+// changes nothing but the rounding, and still many replies. It is the yardstick for all the others. On a card, where threads do not
+// matter, the yardstick is noflash: the exact attention from separate operations
 // env STATE=prefix: keep the state of every conversation in a file and use it if it is there, so that a long text is read once
 // env REPEAT=n: put the conversation n times into the memory, one behind the other. For timing lengths that take too long to read;
 // the replies mean nothing then, and neither do lengths beyond what the model was trained for
 // env READ_NGL=n: read the conversations with n layers on a graphics card; the replies are still written on the CPU
+// env NGL=n: everything with n layers on a graphics card
 // Output lines: config, conversation, median ms, tokens chosen as the first config at each place, tokens of the free reply
 
 #include "llama.h"
@@ -35,13 +37,14 @@ int main(int argc, char ** argv) {
     llama_backend_init();
     llama_log_set([](ggml_log_level level, const char * s, void *) { if (level >= GGML_LOG_LEVEL_ERROR) { fputs(s, stderr); } }, nullptr);
     auto mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;
+    const int ngl = env("NGL", 0);
+    mp.n_gpu_layers = ngl;
     llama_model * model = llama_model_load_from_file(argv[1], mp);
     if (!model) { return 1; }
     const llama_vocab * vocab = llama_model_get_vocab(model);
     const int n_vocab = llama_vocab_n_tokens(vocab);
 
-    const int read_ngl = env("READ_NGL", 0);
+    const int read_ngl = ngl > 0 ? 0 : env("READ_NGL", 0);
     llama_model * reader = model;
     if (read_ngl > 0) {
         mp.n_gpu_layers = read_ngl;
@@ -66,9 +69,8 @@ int main(int argc, char ** argv) {
         id.push_back(i_line);
     }
 
-    std::vector<llama_context *> ctx;
-    for (int i = 5; i < argc; ++i) {
-        const std::string c = argv[i];
+    // one context at a time, a card may not have room for more
+    auto make = [&](const std::string & c) {
         auto cp = llama_context_default_params();
         cp.n_ctx = longest*repeat + n_gen + 8;
         cp.n_seq_max = repeat;
@@ -77,32 +79,33 @@ int main(int argc, char ** argv) {
         cp.n_threads = n_thr;
         cp.n_threads_batch = env("N_THREADS_BATCH", n_thr);
         cp.type_k = cp.type_v = type;
-        cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
-        cp.op_offload = false; // nothing of the replies goes to a graphics card
+        cp.flash_attn_type = c == "noflash" ? LLAMA_FLASH_ATTN_TYPE_DISABLED : LLAMA_FLASH_ATTN_TYPE_ENABLED;
+        cp.op_offload = ngl > 0; // otherwise nothing of the replies goes to a graphics card
         if (c[0] == 't') {
             cp.n_threads = atoi(c.c_str() + 1);
         } else if (c[0] == 'b') {
             cp.attn_blocks = atof(c.c_str() + 1);
-        } else if (c != "exact") {
+        } else if (c != "exact" && c != "noflash") {
             cp.attn_cut = atof(c.c_str());
             cp.attn_cut_sample = c.back() == 's';
         }
-        ctx.push_back(llama_init_from_model(model, cp));
-        if (!ctx.back()) { return 1; }
-    }
-
-    // the conversations are read by the first configuration, or by a context of their own on the graphics card
-    llama_context * read_ctx = ctx[0];
-    if (reader != model) {
+        llama_context * res = llama_init_from_model(model, cp);
+        if (!res) { fprintf(stderr, "no context for %s\n", c.c_str()); exit(1); }
+        return res;
+    };
+    // the conversations are read by the first configuration, or on the graphics card
+    auto make_reader = [&]() {
+        if (reader == model) { return make(argv[5]); }
         auto cp = llama_context_default_params();
         cp.n_ctx = longest + 8;
         cp.n_batch = cp.n_ubatch = 512;
         cp.type_k = cp.type_v = type;
         cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
         cp.kv_unified = true;
-        read_ctx = llama_init_from_model(reader, cp);
-        if (!read_ctx) { return 1; }
-    }
+        llama_context * res = llama_init_from_model(reader, cp);
+        if (!res) { fprintf(stderr, "no context to read with\n"); exit(1); }
+        return res;
+    };
 
     llama_batch b = llama_batch_init(512, 0, 1);
     auto decode = [&](llama_context * c, const llama_token * tok, int from, int to, int pos0 = 0) {
@@ -127,12 +130,13 @@ int main(int argc, char ** argv) {
             state.assign(std::istreambuf_iterator<char>(in), {});
         }
         if (state.empty()) {
-            llama_memory_clear(llama_get_memory(read_ctx), true);
+            llama_context * read_ctx = make_reader();
             // all but the last token are read here, so that the first reply token is chosen by each configuration
             const auto t0 = std::chrono::steady_clock::now();
             for (int i = 0; i < n_p - 1; i += 512) { decode(read_ctx, prompt.data(), i, std::min(n_p - 1, i + 512)); }
             state.resize(llama_state_seq_get_size(read_ctx, 0));
             llama_state_seq_get_data(read_ctx, state.data(), state.size(), 0);
+            llama_free(read_ctx);
             fprintf(stderr, "read %d tokens in %.1f s\n", n_p - 1, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
             if (state_file && !std::ofstream(path, std::ios::binary).write((const char *) state.data(), state.size())) { fprintf(stderr, "cannot write %s\n", path.c_str()); return 1; }
         }
@@ -152,19 +156,20 @@ int main(int argc, char ** argv) {
         };
 
         std::vector<llama_token> ref;
-        for (size_t c = 0; c < ctx.size(); ++c) {
+        for (int c = 0; c < argc - 5; ++c) {
+            llama_context * ctx = make(argv[5 + c]);
             std::vector<double> ms;
             int agree = 0;
             std::vector<llama_token> reply;
             // pass 0: own choices, pass 1: along the first configuration, stopped once both paths are the same
             for (int pass = 0; pass < (c == 0 ? 1 : 2); ++pass) {
                 if (pass == 1 && reply == ref) { agree = ref.size(); break; }
-                const int pos = restore(ctx[c]);
+                const int pos = restore(ctx);
                 std::vector<llama_token> tok = { prompt.back() };
                 const int n_max = pass == 0 ? n_gen : (int) ref.size();
                 for (int i = 0; i < n_max; ++i) {
                     const auto t0 = std::chrono::steady_clock::now();
-                    const llama_token next = decode(ctx[c], tok.data() + i, 0, 1, pos + i);
+                    const llama_token next = decode(ctx, tok.data() + i, 0, 1, pos + i);
                     ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
                     if (pass == 0) { reply.push_back(next); } else { agree += next == ref[i]; }
                     tok.push_back(pass == 0 ? next : ref[i]);
@@ -177,11 +182,11 @@ int main(int argc, char ** argv) {
             for (auto t : reply) { printf(" %d", t); }
             printf("\n");
             fflush(stdout);
+            llama_free(ctx);
         }
     }
     llama_batch_free(b);
-    for (auto * c : ctx) { llama_free(c); }
-    if (reader != model) { llama_free(read_ctx); llama_model_free(reader); }
+    if (reader != model) { llama_model_free(reader); }
     llama_model_free(model);
     llama_backend_free();
 }
