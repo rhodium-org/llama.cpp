@@ -89,14 +89,14 @@ int main() {
     std::mt19937 rng(1);
     std::normal_distribution<float> gauss;
 
-    // tl: verifies llama-fork/REQ-0001
+    // tl: verifies llama-fork/REQ-0001, llama-fork/TEST-0001
     {
         const auto p = llama_context_default_params();
         assert(p.attn_blocks < 0.0f && p.attn_cut < 0.0f && !p.attn_cut_sample && p.ffn_coarse < 0.0f && p.n_output_elim == 0);
     }
 
     // what is not covered is left to the normal attention: several tokens at once, other formats, different formats, off
-    // tl: verifies llama-fork/REQ-0003
+    // tl: verifies llama-fork/REQ-0003, llama-fork/TEST-0004
     {
         ggml_init_params ip = { 1u << 20, nullptr, true };
         ggml_context * ctx = ggml_init(ip);
@@ -118,7 +118,7 @@ int main() {
     }
 
     // draws follow the probabilities, and weighted sums have the right mean
-    // tl: verifies llama-fork/REQ-0009
+    // tl: verifies llama-fork/REQ-0009, llama-fork/TEST-0007
     {
         std::vector<float> u(100), x(100);
         for (auto & a : u) { a = std::pow(rng()/4294967296.0f, 4.0f) + 0.02f; }
@@ -145,7 +145,7 @@ int main() {
         std::vector<float> q(H*D);
 
         // everything read: exact for any length and number of threads, with hidden cells and unused cells at the end
-        // tl: verifies llama-fork/REQ-0002
+        // tl: verifies llama-fork/REQ-0002, llama-fork/TEST-0003
         llama_attn_blocks full;
         full.share = 1.0f;
         for (int64_t n : { 1, 31, 32, 33, 700, 1999 }) {
@@ -157,7 +157,7 @@ int main() {
         }
 
         // the same through a list of rows: this conversation shares the cache with another one, whose cells lie in between
-        // tl: verifies llama-fork/REQ-0006
+        // tl: verifies llama-fork/REQ-0006, llama-fork/TEST-0005
         {
             const int64_t n = 700;
             std::vector<int32_t> rows(n);
@@ -169,7 +169,7 @@ int main() {
 
         // each head follows a cell that moves on by one per token; a quarter of the cells is enough to stay close,
         // whatever the number of threads, and the first token is exact
-        // tl: verifies llama-fork/REQ-0007, llama-fork/REQ-0008, llama-fork/REQ-0011
+        // tl: verifies llama-fork/REQ-0007, llama-fork/REQ-0008, llama-fork/REQ-0011, llama-fork/TEST-0006
         auto follow = [&](cache & c, int64_t t, bool jump) {
             for (int64_t h = 0; h < H; ++h) {
                 const int64_t at = jump ? 40 + rng()%1400 : 100 + 110*h + t;
@@ -196,7 +196,7 @@ int main() {
         }
 
         // another conversation in the same cache, even one that looks one cell longer, is read in full
-        // tl: verifies llama-fork/REQ-0010
+        // tl: verifies llama-fork/REQ-0010, llama-fork/TEST-0008
         follow(other, 0, true);
         assert(err(run(some[0], other, q, 1690, 2048, 4), exact(other, q, 1690)) < 1e-4);
         // even if it has the same first and the same newest key, as the first layer gives for equal tokens in equal places
@@ -215,6 +215,36 @@ int main() {
 
         printf("%d values, %d heads on %d, %s: error with a quarter read %.4f when attention moves slowly, %.4f when it jumps\n", (int) D, (int) H, (int) KV, ggml_type_name(type), e_walk, e_jump);
         assert(e_walk < 0.05 && e_jump > 2*e_walk);
+
+        // several chats take turns: each keeps its own memory, so only its first token is read in full, and it follows its own targets
+        // tl: verifies llama-fork/REQ-0021, llama-fork/TEST-0019
+        {
+            llama_attn_blocks a;
+            a.share = 0.25f;
+            const auto full0 = stats.n_full.load();
+            double e = 0.0;
+            for (int64_t t = 0; t < 30; ++t) {
+                follow(c, t, false);
+                e += err(run(a, c, q, 1600 + t, 2048, 4), exact(c, q, 1600 + t))/90;
+                follow(other, 7 + t, false);
+                e += err(run(a, other, q, 1400 + t, 2048, 4), exact(other, q, 1400 + t))/90;
+                // a third one with the same text as the first and the same length: found or not, the result has to be right
+                follow(c, t, false);
+                e += err(run(a, c, q, 1600 + t, 2048, 4), exact(c, q, 1600 + t))/90;
+            }
+            const int n_full = stats.n_full - full0;
+            printf("  three chats in turns: %d of 90 tokens read in full, mean error %.4f\n", n_full, e);
+            assert(n_full == 3 && e < 0.05);
+            // more chats than are remembered: no mix-up, only more reading
+            double many = 0.0;
+            for (int64_t t = 0; t < 3; ++t) {
+                for (int64_t i = 0; i < 20; ++i) {
+                    follow(c, i, false);
+                    many += err(run(a, c, q, 900 + 40*i + t, 2048, 4), exact(c, q, 900 + 40*i + t))/60;
+                }
+            }
+            assert(many < 0.05);
+        }
 
         // nothing visible gives zeros
         const auto z = run(full, c, q, 0, 64, 2);

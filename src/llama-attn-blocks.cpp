@@ -19,6 +19,7 @@ static constexpr int64_t W        = llama_attn_blocks::W;
 static constexpr int64_t N_NEWEST = 32;   // cells that are always read
 static constexpr int64_t N_PARTS  = 24;   // the blocks are split in this many parts, whatever the number of threads
 static constexpr int     G_MAX    = 8;    // heads that are computed together
+static constexpr size_t  N_CHATS  = 16;   // chats that are remembered, the one that rested longest is forgotten
 static constexpr float   FLOOR    = 0.3f; // chance of blocks without attention, in units of an even spread
 static constexpr float   SURE     = 0.05f;
 static constexpr float   KEEP     = 0.8f; // how much of the attention a block once had is remembered per token
@@ -251,17 +252,19 @@ static void part(const view & a, const float * q, int g, const llama_attn_blocks
 // the cells this token may look at: the whole cache, or a list of its rows
 // tl: implements llama-fork/REQ-0006
 struct cells {
-    const ggml_tensor * k;
+    const char * k; // keys of the cache of this chat
+    size_t       k_cell;
     const ggml_fp16_t * mask = nullptr;
     const int32_t     * rows = nullptr;
     int64_t n;     // length of the list
     int64_t n_vis; // up to the last one that is visible
 
-    // the optional sources are told apart by their type
-    cells(const ggml_tensor * k, const ggml_tensor * a, const ggml_tensor * b) : k(k), n(k->ne[1]) {
+    // of chat i of this step, the optional sources are told apart by their type
+    cells(const ggml_tensor * k, const ggml_tensor * a, const ggml_tensor * b, int64_t i) :
+        k((const char *) k->data + (k->ne[3] > 1 ? i*k->nb[3] : 0)), k_cell(k->nb[1]), n(k->ne[1]) {
         for (const ggml_tensor * t : { a, b }) {
-            if (t && t->type == GGML_TYPE_F16) { mask = (const ggml_fp16_t *) t->data; }
-            if (t && t->type == GGML_TYPE_I32) { rows = (const int32_t *) t->data; n = t->ne[0]; }
+            if (t && t->type == GGML_TYPE_F16) { mask = (const ggml_fp16_t *) ((const char *) t->data + (t->ne[3] > 1 ? i*t->nb[3] : 0)); }
+            if (t && t->type == GGML_TYPE_I32) { rows = (const int32_t *) ((const char *) t->data + i*t->nb[1]); n = t->ne[0]; }
         }
         for (n_vis = n; n_vis > 0; --n_vis) {
             if (!(rows && rows[n_vis - 1] < 0) && !(mask && ggml_fp16_to_fp32(mask[n_vis - 1]) == -INFINITY)) { break; }
@@ -275,7 +278,7 @@ struct cells {
         for (int64_t j = 0; j < 32; ++j) {
             const int64_t c = j < 16 ? i*j/16 : std::max<int64_t>(0, i - (j - 16));
             const int64_t r = rows ? std::max(rows[c], 0) : c;
-            const uint8_t * p = (const uint8_t *) k->data + r*k->nb[1];
+            const uint8_t * p = (const uint8_t *) k + r*k_cell;
             for (int b = 0; b < 64; ++b) { h = (h ^ p[b])*16777619u; }
         }
         return h;
@@ -284,28 +287,35 @@ struct cells {
 
 // one cell more than the last token saw, and the same keys as far as that can be checked cheaply
 // tl: implements llama-fork/REQ-0010
-static bool continues(const llama_attn_blocks::layer & l, const cells & c) {
+static bool continues(const llama_attn_blocks::chat & l, const cells & c) {
     return l.n_vis > 0 && c.n_vis == l.n_vis + 1 && l.print == c.hash(l.n_vis - 1);
 }
 
-// layout of the partial results: [head][part] m, s, o[dv], then [head][block] mass
 static int64_t n_blocks(int64_t n) { return (n + W - 1)/W; }
 
-// which blocks to read, every thread comes to the same answer. Returns false if everything is read
-// tl: implements llama-fork/REQ-0007, llama-fork/REQ-0008
-static bool choose(const llama_attn_blocks::layer & l, const ggml_tensor * q, const cells & c, std::vector<std::vector<llama_attn_blocks::pick>> & picks) {
-    const int64_t n_vis = c.n_vis, n_kv_head = c.k->ne[2], g = q->ne[2]/n_kv_head, n_old = std::max<int64_t>(0, (n_vis - N_NEWEST)/W), n_all = (n_vis + W - 1)/W;
+// whose memory belongs to these cells and which blocks to read, every thread comes to the same answer.
+// taken: the memories of the other chats of this step
+// tl: implements llama-fork/REQ-0007, llama-fork/REQ-0008, llama-fork/REQ-0021
+static void choose(const llama_attn_blocks::layer & l, const float * q, int64_t dk, int64_t n_head, int64_t n_kv_head, const cells & c, const std::vector<llama_attn_blocks::plan> & taken, size_t n_taken, llama_attn_blocks::plan & res) {
+    const int64_t n_vis = c.n_vis, g = n_head/n_kv_head, n_old = std::max<int64_t>(0, (n_vis - N_NEWEST)/W), n_all = (n_vis + W - 1)/W;
     const double  want = (double) l.self->share*n_vis/W - (double) (n_vis - n_old*W)/W - 1.0; // block 0 and the newest are read anyway
-    const bool    some = l.self->share < 1.0f && continues(l, c) && n_old >= 8 && n_old <= l.n_mem;
-    picks.resize(n_kv_head);
+    res.known = -1;
+    for (size_t i = 0; i < l.chats.size() && res.known < 0; ++i) {
+        // two chats that are still the same each need their own memory
+        const bool free = std::none_of(taken.begin(), taken.begin() + n_taken, [&](const auto & t) { return t.known == (int) i; });
+        if (free && continues(l.chats[i], c)) { res.known = i; }
+    }
+    const bool some = l.self->share < 1.0f && res.known >= 0 && n_old >= 8 && n_old <= l.chats[res.known].n_mem;
+    res.picks.resize(n_kv_head);
     std::vector<float> u;
     for (int64_t kv = 0; kv < n_kv_head; ++kv) {
-        auto & p = picks[kv];
+        auto & p = res.picks[kv];
         p.clear();
         if (some) {
+            const auto & known = l.chats[res.known];
             u.assign(n_old, 0.0f);
             for (int64_t h = kv*g; h < (kv + 1)*g; ++h) {
-                const float * m = l.mem.data() + h*l.n_mem;
+                const float * m = known.mem.data() + h*known.n_mem;
                 for (int64_t b = 0; b < n_old; ++b) { u[b] = std::max(u[b], m[b]); }
             }
             // attention may move on to the next block
@@ -318,107 +328,132 @@ static bool choose(const llama_attn_blocks::layer & l, const ggml_tensor * q, co
                 u[b] = sure ? 1e6f : u[b] + FLOOR/n_old;
             }
             uint32_t seed; // changes with the query, the same query gives the same blocks
-            memcpy(&seed, (const char *) q->data + kv*g*q->nb[2], 4);
+            memcpy(&seed, q + kv*g*dk, 4);
             llama_attn_blocks::draw(u, std::max(want, n_sure + 1.0), seed + (uint32_t) kv, p);
         }
         for (int64_t b = some ? n_old : 0; b < n_all; ++b) { p.push_back({ (int32_t) b, 1.0f }); }
     }
-    return some;
 }
+
+// numbers in the partial results of one chat: [head][part] m, s, o[dv], then [head][block] mass
+static int64_t n_partial(int64_t n_head, int64_t dv, int64_t nb) { return n_head*(N_PARTS*(2 + dv) + 2*nb); }
 
 static void op_read(ggml_tensor * dst, int ith, int nth, void * userdata) {
     auto & l = *(llama_attn_blocks::layer *) userdata;
     const ggml_tensor * q = dst->src[0], * k = dst->src[1], * v = dst->src[2];
-    const cells c(k, dst->src[3], dst->src[4]);
-    const int64_t n_head = q->ne[2], n_kv_head = k->ne[2], g = n_head/n_kv_head, dv = v->ne[0], nb = n_blocks(c.n), n_vis = c.n_vis;
+    const int64_t n_head = q->ne[2], n_kv_head = k->ne[2], g = n_head/n_kv_head, dk = k->ne[0], dv = v->ne[0], n_chats = q->ne[3];
 
-    thread_local std::vector<std::vector<llama_attn_blocks::pick>> picks;
-    const bool some = choose(l, q, c, picks);
-    if (ith == 0) {
-        l.picks = picks; // read by the next op
-        if (stats.on) {
-            for (auto & p : picks) { stats.n_read += p.size()*W; stats.n_all += (n_vis + W - 1)/W*W; }
+    thread_local std::vector<llama_attn_blocks::plan> plans;
+    plans.resize(n_chats);
+    for (int64_t i = 0; i < n_chats; ++i) {
+        const cells c(k, dst->src[3], dst->src[4], i);
+        choose(l, (const float *) ((const char *) q->data + i*q->nb[3]), dk, n_head, n_kv_head, c, plans, i, plans[i]);
+        if (ith == 0) {
+            const int64_t n_all = (c.n_vis + W - 1)/W*n_kv_head;
+            int64_t n_read = 0;
+            for (auto & p : plans[i].picks) { n_read += p.size(); }
+            stats.n_read += n_read;
+            stats.n_all  += n_all;
+            stats.n_full += n_read == n_all;
             stats.n_op++;
-            stats.n_full += !some;
         }
     }
-    float * parts = (float *) dst->data;
-    mass  * masses = (mass *) (parts + n_head*N_PARTS*(2 + dv));
-    for (int64_t ip = ith; ip < N_PARTS; ip += nth) {
-        for (int64_t kv = 0; kv < n_kv_head; ++kv) {
-            const auto & p = picks[kv];
-            const int64_t i0 = p.size()*ip/N_PARTS, i1 = p.size()*(ip + 1)/N_PARTS;
-            const view a = { (const char *) k->data + kv*k->nb[2], (const char *) v->data + kv*v->nb[2], k->nb[1], v->nb[1],
-                c.mask, c.rows, k->ne[0], dv, n_vis, k->type, l.scale };
-            for (int64_t h0 = 0; h0 < g; h0 += G_MAX) {
-                const int ng = std::min<int64_t>(G_MAX, g - h0);
-                sums   r[G_MAX];
-                mass * b[G_MAX];
-                for (int i = 0; i < ng; ++i) {
-                    const int64_t h = kv*g + h0 + i;
-                    r[i] = { -INFINITY, 0.0f, parts + (h*N_PARTS + ip)*(2 + dv) + 2 };
-                    std::fill(r[i].o, r[i].o + dv, 0.0f);
-                    b[i] = masses + h*nb;
+    if (ith == 0) { l.plans = plans; } // read by the next op
+    for (int64_t ic = 0; ic < n_chats; ++ic) {
+        const cells c(k, dst->src[3], dst->src[4], ic);
+        const int64_t nb = n_blocks(c.n);
+        float * parts  = (float *) dst->data + ic*n_partial(n_head, dv, nb);
+        mass  * masses = (mass *) (parts + n_head*N_PARTS*(2 + dv));
+        const char * qc = (const char *) q->data + ic*q->nb[3];
+        const char * vc = (const char *) v->data + (v->ne[3] > 1 ? ic*v->nb[3] : 0);
+        for (int64_t ip = ith; ip < N_PARTS; ip += nth) {
+            for (int64_t kv = 0; kv < n_kv_head; ++kv) {
+                const auto & p = plans[ic].picks[kv];
+                const int64_t i0 = p.size()*ip/N_PARTS, i1 = p.size()*(ip + 1)/N_PARTS;
+                const view a = { c.k + kv*k->nb[2], vc + kv*v->nb[2], k->nb[1], v->nb[1], c.mask, c.rows, dk, dv, c.n_vis, k->type, l.scale };
+                for (int64_t h0 = 0; h0 < g; h0 += G_MAX) {
+                    const int ng = std::min<int64_t>(G_MAX, g - h0);
+                    sums   r[G_MAX];
+                    mass * b[G_MAX];
+                    for (int i = 0; i < ng; ++i) {
+                        const int64_t h = kv*g + h0 + i;
+                        r[i] = { -INFINITY, 0.0f, parts + (h*N_PARTS + ip)*(2 + dv) + 2 };
+                        std::fill(r[i].o, r[i].o + dv, 0.0f);
+                        b[i] = masses + h*nb;
+                    }
+                    // the queries of the heads are neighbours, checked in build
+                    part(a, (const float *) (qc + (kv*g + h0)*q->nb[2]), ng, p.data() + i0, i1 - i0, r, b);
+                    for (int i = 0; i < ng; ++i) { r[i].o[-2] = r[i].m; r[i].o[-1] = r[i].s; }
                 }
-                // the queries of the heads are neighbours, checked in build
-                part(a, (const float *) ((const char *) q->data + (kv*g + h0)*q->nb[2]), ng, p.data() + i0, i1 - i0, r, b);
-                for (int i = 0; i < ng; ++i) { r[i].o[-2] = r[i].m; r[i].o[-1] = r[i].s; }
             }
         }
     }
 }
 
-// adds up the parts and remembers where the attention was
+// adds up the parts and remembers where the attention of each chat was
 static void op_sum(ggml_tensor * dst, int ith, int /*nth*/, void * userdata) {
     if (ith != 0) { return; }
     auto & l = *(llama_attn_blocks::layer *) userdata;
     const ggml_tensor * p = dst->src[0], * k = dst->src[1];
-    const cells c(k, dst->src[2], dst->src[3]);
-    const int64_t n_head = dst->ne[1], dv = dst->ne[0], nb = n_blocks(c.n), n_vis = c.n_vis, g = n_head/k->ne[2];
-    const float * parts = (const float *) p->data;
-    const mass  * masses = (const mass *) (parts + n_head*N_PARTS*(2 + dv));
-    if (l.n_mem < nb) { // keeps what was measured
-        std::vector<float> mem(n_head*nb, 0.0f);
-        for (int64_t h = 0; h < n_head && l.n_mem > 0; ++h) { std::copy_n(l.mem.data() + h*l.n_mem, l.n_mem, mem.data() + h*nb); }
-        l.mem.swap(mem);
-        l.n_mem = nb;
-    }
-    const bool go_on = continues(l, c);
-    for (int64_t h = 0; h < n_head; ++h) {
-        const float * a = parts + h*N_PARTS*(2 + dv);
-        float * o = (float *) ((char *) dst->data + h*dst->nb[1]);
-        std::fill(o, o + dv, 0.0f);
-        float m = -INFINITY, s = 0.0f;
-        for (int64_t i = 0; i < N_PARTS; ++i) { m = std::max(m, a[i*(2 + dv)]); }
-        if (m == -INFINITY) { continue; }
-        for (int64_t i = 0; i < N_PARTS; ++i) {
-            const float * x = a + i*(2 + dv);
-            if (x[0] == -INFINITY) { continue; }
-            const float f = std::exp(x[0] - m);
-            s += f*x[1];
-            for (int64_t j = 0; j < dv; ++j) { o[j] += f*x[2 + j]; }
+    const int64_t n_head = dst->ne[1], dv = dst->ne[0], n_chats = dst->ne[3], g = n_head/k->ne[2];
+    l.step++;
+    for (int64_t ic = 0; ic < n_chats; ++ic) { if (l.plans[ic].known >= 0) { l.chats[l.plans[ic].known].used = l.step; } }
+    for (int64_t ic = 0; ic < n_chats; ++ic) {
+        const cells c(k, dst->src[2], dst->src[3], ic);
+        const int64_t nb = n_blocks(c.n);
+        const bool go_on = l.plans[ic].known >= 0;
+        if (!go_on) { // a new chat takes a new memory, or the one that rested longest
+            if (l.chats.size() < std::max<size_t>(N_CHATS, n_chats)) { l.chats.emplace_back(); l.plans[ic].known = l.chats.size() - 1; }
+            else { l.plans[ic].known = std::min_element(l.chats.begin(), l.chats.end(), [](const auto & a, const auto & b) { return a.used < b.used; }) - l.chats.begin(); }
+            l.chats[l.plans[ic].known] = {};
+            l.chats[l.plans[ic].known].used = l.step;
         }
-        for (int64_t j = 0; j < dv; ++j) { o[j] /= s; }
-        for (const auto & b : l.picks[h/g]) {
-            const mass & x = masses[h*nb + b.block];
-            float & y = l.mem[h*l.n_mem + b.block];
-            y = std::max(x[1] > 0.0f ? x[1]*std::exp(x[0] - m)/s : 0.0f, go_on ? KEEP*y : 0.0f);
+        auto & chat = l.chats[l.plans[ic].known];
+        const float * parts = (const float *) p->data + ic*n_partial(n_head, dv, nb);
+        const mass  * masses = (const mass *) (parts + n_head*N_PARTS*(2 + dv));
+        if (chat.n_mem < nb) { // keeps what was measured
+            std::vector<float> mem(n_head*nb, 0.0f);
+            for (int64_t h = 0; h < n_head && chat.n_mem > 0; ++h) { std::copy_n(chat.mem.data() + h*chat.n_mem, chat.n_mem, mem.data() + h*nb); }
+            chat.mem.swap(mem);
+            chat.n_mem = nb;
         }
+        for (int64_t h = 0; h < n_head; ++h) {
+            const float * a = parts + h*N_PARTS*(2 + dv);
+            float * o = (float *) ((char *) dst->data + ic*dst->nb[3] + h*dst->nb[1]);
+            std::fill(o, o + dv, 0.0f);
+            float m = -INFINITY, s = 0.0f;
+            for (int64_t i = 0; i < N_PARTS; ++i) { m = std::max(m, a[i*(2 + dv)]); }
+            if (m == -INFINITY) { continue; }
+            for (int64_t i = 0; i < N_PARTS; ++i) {
+                const float * x = a + i*(2 + dv);
+                if (x[0] == -INFINITY) { continue; }
+                const float f = std::exp(x[0] - m);
+                s += f*x[1];
+                for (int64_t j = 0; j < dv; ++j) { o[j] += f*x[2 + j]; }
+            }
+            for (int64_t j = 0; j < dv; ++j) { o[j] /= s; }
+            for (const auto & b : l.plans[ic].picks[h/g]) {
+                const mass & x = masses[h*nb + b.block];
+                float & y = chat.mem[h*chat.n_mem + b.block];
+                y = std::max(x[1] > 0.0f ? x[1]*std::exp(x[0] - m)/s : 0.0f, go_on ? KEEP*y : 0.0f);
+            }
+        }
+        chat.n_vis = c.n_vis;
+        chat.print = c.n_vis > 0 ? c.hash(c.n_vis - 1) : 0;
     }
-    l.n_vis = n_vis;
-    l.print = n_vis > 0 ? c.hash(n_vis - 1) : 0;
 }
 
 // tl: implements llama-fork/REQ-0003
 ggml_tensor * llama_attn_blocks::build(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask, ggml_tensor * kv_rows, float scale, int il) const {
-    const bool ok = share > 0.0f && q->ne[1] == 1 && q->ne[3] == 1 && k->ne[3] == 1 && v->ne[3] == 1 && q->type == GGML_TYPE_F32 &&
+    const bool ok = share > 0.0f && q->ne[1] == 1 && (k->ne[3] == 1 || k->ne[3] == q->ne[3]) && v->ne[3] == k->ne[3] && q->type == GGML_TYPE_F32 &&
         (k->type == GGML_TYPE_F16 || k->type == GGML_TYPE_Q8_0) && v->type == k->type && k->ne[2] == v->ne[2] && q->ne[2]%k->ne[2] == 0 &&
         k->nb[0] == ggml_type_size(k->type) && v->nb[0] == ggml_type_size(v->type) && k->ne[0]%32 == 0 && v->ne[0]%32 == 0 &&
         q->nb[0] == sizeof(float) && q->nb[2] == q->ne[0]*sizeof(float) &&
-        (mask == nullptr || (mask->type == GGML_TYPE_F16 && mask->ne[2] == 1 && mask->ne[3] == 1)) &&
-        (kv_rows == nullptr || (kv_rows->type == GGML_TYPE_I32 && kv_rows->ne[1] == 1)) && llama_attn_cut::on_host(k) && llama_attn_cut::on_host(v);
+        (mask == nullptr || (mask->type == GGML_TYPE_F16 && mask->ne[1] == 1 && mask->ne[2] == 1 && (mask->ne[3] == 1 || mask->ne[3] == q->ne[3]))) &&
+        (q->ne[3] == 1 || k->ne[3] > 1 || kv_rows) && // several chats: each with its own cache or its own list
+        (kv_rows == nullptr || (kv_rows->type == GGML_TYPE_I32 && kv_rows->ne[1] == q->ne[3])) && llama_attn_cut::on_host(k) && llama_attn_cut::on_host(v);
     if (!ok) {
-        if (share > 0.0f && q->ne[1] == 1 && q->ne[3] == 1 && !warned) {
+        if (share > 0.0f && q->ne[1] == 1 && !warned) {
             warned = true;
             LLAMA_LOG_WARN("%s: attention blocks are not used for a memory of type %s on %s\n", __func__, ggml_type_name(k->type), llama_attn_cut::on_host(k) ? "the CPU" : "another device");
         }
@@ -430,9 +465,9 @@ ggml_tensor * llama_attn_blocks::build(ggml_context * ctx, ggml_tensor * q, ggml
     const int64_t nb = n_blocks(kv_rows ? kv_rows->ne[0] : k->ne[1]);
     std::vector<ggml_tensor *> read = { q, k, v }, sum = { nullptr, k };
     for (ggml_tensor * t : { mask, kv_rows }) { if (t) { read.push_back(t); sum.push_back(t); } }
-    sum[0] = ggml_custom_4d(ctx, GGML_TYPE_F32, q->ne[2]*(N_PARTS*(2 + v->ne[0]) + 2*nb), 1, 1, 1, read.data(), read.size(), op_read, GGML_N_TASKS_MAX, &l);
-    // same shape as ggml_flash_attn_ext: [n_v, n_head, 1]
-    ggml_tensor * res = ggml_custom_4d(ctx, GGML_TYPE_F32, v->ne[0], q->ne[2], 1, 1, sum.data(), sum.size(), op_sum, 1, &l);
+    sum[0] = ggml_custom_4d(ctx, GGML_TYPE_F32, n_partial(q->ne[2], v->ne[0], nb), q->ne[3], 1, 1, read.data(), read.size(), op_read, GGML_N_TASKS_MAX, &l);
+    // same shape as ggml_flash_attn_ext: [n_v, n_head, 1, chats]
+    ggml_tensor * res = ggml_custom_4d(ctx, GGML_TYPE_F32, v->ne[0], q->ne[2], 1, q->ne[3], sum.data(), sum.size(), op_sum, 1, &l);
     ggml_set_name(res, "attn_blocks");
     return res;
 }

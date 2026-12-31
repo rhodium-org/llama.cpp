@@ -2,8 +2,9 @@ uid: REQ-0012
 type: requirement
 status: proposed
 title: Judge an approximation on complete replies, read blind
-text: Beside a hidden copy of the exact reply and a change people already accept,
-  such as an 8-bit memory. Agreement of single tokens is only a filter.
+text: Beside replies of the exact attention that differ only in rounding, such as
+  another number of threads, a hidden copy, and a change people already accept, such
+  as an 8-bit memory. Agreement of single tokens is only a filter.
 normative: true
 links:
 - target: RSK-0002
@@ -12,6 +13,8 @@ links:
 - target: INT-0001
   type: derives_from
   stamp: sha256:e26b6b65ca1f6317679599c0d96436fc1a71135ad825772709f84ff6448bfff8
+- target: RSK-0006
+  type: mitigates
 attrs:
   priority: must
   origin: ai

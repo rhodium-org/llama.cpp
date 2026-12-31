@@ -3522,8 +3522,8 @@ ggml_tensor * llm_graph_context::build_attn_mha(
             cut = cparams.attn_blocks->build(ctx0, q, k, v, kq_mask, kv_rows, kq_scale, il);
         }
         if (cut) {
-            // one new token: [n_embd_head, n_head]
-            cut = ggml_reshape_2d(ctx0, cut, cut->ne[0]*cut->ne[1], 1);
+            // one new token per chat: [n_embd_head, n_head, 1, chats]
+            cut = ggml_reshape_2d(ctx0, cut, cut->ne[0]*cut->ne[1], cut->ne[2]*cut->ne[3]);
             ggml_build_forward_expand(gf, cut);
             return cut;
         }

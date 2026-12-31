@@ -94,7 +94,7 @@ static void cpu_set_n_threads(ggml_backend_t backend, int n_threads) {
     set_n_threads(backend, n_threads);
 }
 
-// tl: verifies llama-fork/REQ-0002, llama-fork/REQ-0004, llama-fork/REQ-0005
+// tl: verifies llama-fork/REQ-0002, llama-fork/REQ-0004, llama-fork/REQ-0005, llama-fork/TEST-0002
 static bool run_case(ggml_backend_t backend, const fa_case & c, int n_threads) {
     std::mt19937 rng(1234);
 

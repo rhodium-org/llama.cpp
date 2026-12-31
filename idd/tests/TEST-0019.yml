@@ -1,0 +1,19 @@
+uid: TEST-0019
+type: test
+status: proposed
+title: Chats in turns, together, equal and too many keep their own memory
+text: 'tests/test-attn-blocks.cpp: three chats in turns, two of them equal, 3 of
+  90 tokens read in full; 20 chats with room for 16. tests/test-attn-options.cpp:
+  two chats in turns and in one step, through whole models with both kinds of cache,
+  exact with everything read and in part otherwise.'
+normative: false
+links:
+- target: REQ-0021
+  type: verifies
+  stamp: sha256:6ab8ab9d91e31a57bbf43c1df24341e50a311d7573a2f200ea96b301854483ea
+- target: REQ-0010
+  type: verifies
+  stamp: sha256:973471def8be091f24af0f0da76005f4ab745e449b4a971872b3e8f5287f4e5c
+attrs:
+  method: automated
+  origin: ai

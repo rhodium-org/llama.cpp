@@ -1,9 +1,10 @@
 uid: NG-0003
 type: non_goal
 status: proposed
-title: Approximate attention on graphics cards
-text: The engine's exact attention was faster than sampling on both cards that were
-  tried.
+title: Sampling single tokens on graphics cards
+text: It still scores everything, and the engine's exact attention was faster on
+  both cards. This does not hold for guided blocks, which skip the scoring and were
+  faster than the engine from 30000 tokens on in kernels of their own.
 normative: false
 attrs:
   origin: ai

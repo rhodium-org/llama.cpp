@@ -7,7 +7,7 @@ normative: false
 links:
 - target: REQ-0012
   type: verifies
-  stamp: sha256:e8c5716c53c596529ca6eaf8fc317b9336f1a5cd835b490d8d4ab1231b459541
+  stamp: sha256:37fd0869d6ab0b7f78d7425a5c70fa5f0417ed8670055a4ce18e963fcd0ba1b5
 attrs:
   origin: ai
   method: manual

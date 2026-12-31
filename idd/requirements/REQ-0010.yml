@@ -2,8 +2,9 @@ uid: REQ-0010
 type: requirement
 status: proposed
 title: Start afresh when a conversation is not continued
-text: The first token after another chat, a cut or a shift is computed from everything,
-  also when the other chat has the same first and last tokens and the expected length.
+text: The first token after a new chat, a cut or a shift is computed from everything,
+  also when another chat has the same first and last tokens and the expected length.
+  A chat never uses what was remembered of a different one.
 normative: true
 links:
 - target: RSK-0003
