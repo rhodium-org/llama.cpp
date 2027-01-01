@@ -12,7 +12,7 @@ rationale: Facts that need two mentions of a name to be connected were lost with
   On recorded attention the rare words of a batch lead to three times as many of
   the strongly attended keys as random blocks. An index of words needs nothing from
   the kernels. It is also the smallest form of the owner's idea to link a stream
-  of tokens into a graph while it is read (evidence QST-0001).
+  of tokens into a graph while it is read (evidence:QST-0001).
 normative: true
 links:
 - target: REQ-0023

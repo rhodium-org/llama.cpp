@@ -9,8 +9,7 @@ rationale: At 120000 tokens a block from the oldest part would count about 425 t
   with 1024 far tokens, and a single one could drown everything else. On recorded
   attention such weights give a larger error than reading nothing between start and
   newest; a limit of 16 gives a smaller one, at the price of a bias towards the near
-  past. Judged together with the rare words on texts that did not shape either (evidence
-  REQ-0024).
+  past. Judged together with the rare words on texts that did not shape either (evidence:REQ-0024).
 normative: true
 links:
 - target: REQ-0023
