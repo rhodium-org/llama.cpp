@@ -12,7 +12,7 @@ normative: true
 links:
 - target: REQ-0023
   type: derives_from
-  stamp: sha256:3e02ff397cf6d1c3dea1477c54fe050fdf5d06510632a17842d7e4b9b6c238d1
+  stamp: sha256:e82c69ab980874a4475af52268eef3960b936cd02d13ccd42ceb2937b641cfa9
 attrs:
   priority: could
   origin: ai

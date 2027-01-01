@@ -3,19 +3,22 @@ type: requirement
 status: proposed
 title: Read long prompts at a cost per token that does not grow
 text: 'An option lets the engine read a long prompt with a fixed amount of the past
-  for each token: the first tokens, the newest ones, and random blocks from in between,
-  spread over doublings of the distance and counted one over their probability. The
-  last batch, the one that asks for output, looks at everything. Off unless asked
-  for. Reading 30000 tokens on the laptop takes at most half the time, and complete
-  replies after reading this way are judged on meaning beside replies that differ
-  in rounding only, because what is misread stays in the memory for the rest of the
-  chat.'
+  for each token: the first tokens, the newest ones, and blocks from in between.
+  Half of these hold rare words of the batch that is read, the others are random,
+  spread over doublings of the distance. The last batch, the one that asks for output,
+  looks at everything. Off unless asked for. With the recommended amount, 30000 tokens
+  are read clearly faster than by the exact attention and the gain grows with the
+  length, and complete replies after reading this way are judged on meaning beside
+  replies that differ in rounding only, because what is misread stays in the memory
+  for the rest of the chat.'
 rationale: Asked for by the owner, who also proposed the butterfly. 30000 tokens
   take the laptop about 20 minutes to read, 70% of it for attention, whose cost is
   the square of the length. A fixed share would stay quadratic. On recorded attention
   86 to 89% falls on the first 256 and the newest 1024 tokens; a fixed butterfly
   misses most of the rest, random blocks from every doubling of the distance come
   close to the best possible choice. Summaries of far blocks did not improve on that.
+  In texts of 60000 and 120000 tokens random blocks alone lost facts that connect
+  two places; the rare words brought most of them back.
 normative: true
 links:
 - target: INT-0001

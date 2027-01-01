@@ -10,8 +10,8 @@ long prompt. This branch has ways to do both faster.
 | `--read-far N` | Reads a long prompt with a fixed amount of the past for each token | approximate | CPU, cards that take lists of rows |
 | `--attn-cut SHARE` | Scores every key, but reads only the values that matter | approximate | CPU |
 
-**Recommended: `--attn-blocks 0.25`,** and `--read-far 1024` when a prompt of up to about 30000 tokens takes too long to read. In much longer
-prompts it can lose facts, see below. The cut is an older step on the way there.
+**Recommended: `--attn-blocks 0.25`,** and `--read-far 4096` when a long prompt takes too long to read. Both may be used at once, with one weak spot,
+see [Both at once](#both-at-once). The cut is an older step on the way there.
 
 ## Guided blocks
 
@@ -79,43 +79,79 @@ document.
 ## Reading long prompts
 
 Normally every token of a prompt looks at every earlier one, so the time to read grows with the square of the length. With `--read-far N` it
-looks at the first 256 tokens, the newest 1024, and N from in between: random blocks of 32, the same number from every doubling of the
-distance, so they get thinner the further back they are. A block counts 1/probability. Every layer draws its own blocks. That is a fixed
-amount per token, so the time to read grows in proportion to the length. The last batch, which holds the end of the prompt and asks for
-output, looks at everything, and so does every token of the reply. Prompts of fewer than about 5000 tokens are read normally.
+looks at the first 256 tokens, the newest 1024, and N from in between, in blocks of 32:
 
-Laptop, 29982 tokens from beginning to end, once each way:
+- One half is where its words were mentioned before: the blocks that hold the rarest words of the batch that is being read. A name that comes up
+  again leads back to what was said about it.
+- The other half is random: the same number of blocks from every doubling of the distance, so they get thinner the further back they are. A block
+  counts 1/probability, but at most 16 times. Every layer draws its own.
 
-| | Time |
-|---|---|
-| as the main project does | 21.0 min |
-| shared conversion of keys and values (always on), bit for bit the same | 17.5 min |
-| `--read-far 1024` | 9.3 min |
-| `--read-far 0` | 8.0 min |
+That is a fixed amount per token, so the time to read grows in proportion to the length. The last batch, which holds the end of the prompt and
+asks for output, looks at everything, and so does every token of the reply. Prompts of fewer than about 12000 tokens are read normally (6000 with
+`--read-far 1024`).
 
-With `--read-far 1024` it reads 54 to 56 tokens per second after 7000 tokens and after 30000; without it the speed falls from 44 to 15.
+### Speed
 
-What it costs: 16 chats of 12000 to 30000 tokens were read in different ways and always answered with the normal attention. 8 of them had four
-facts hidden at different depths, 4 asked about everything that was read. The same readers, blind:
+From beginning to end, Qwen2.5-1.5B-Instruct. RTX 2060: the whole model on the card, two rounds. Laptop: as above, once each way.
 
-| How the text was read | Facts and points of 64 | Quality 0-2 | Meaning of the normal reply kept |
+| | Tokens | Normal | `--read-far 4096` | `--read-far 1024` |
+|---|---|---|---|---|
+| RTX 2060 | 30000 | 13.1 s | 11.9 s (1.1x) | 9.4 s (1.4x) |
+| RTX 2060 | 60000 | 41.9 s | 25.4 s (1.7x) | 18.8 s (2.2x) |
+| RTX 2060 | 120000 | 149 s | 53 s (2.8x) | 38 s (3.9x) |
+| Laptop | 29982 | 21.0 min as the main project does, 17.5 min with shared reads | not timed yet | 9.3 min |
+
+On the laptop it reads 54 to 56 tokens per second with 1024 far tokens, after 7000 tokens and after 30000; without them the speed falls from 44
+to 15.
+
+### Replies
+
+Complete replies, always written with the normal attention, read blind by two different models, Claude Opus 5.6 and Claude Sonnet 5.6. The
+yardstick is again the exact attention with other rounding.
+
+16 chats of 12000 to 30000 tokens, 1.5B model. 8 of them had four facts hidden at different depths, 4 asked about everything that was read:
+
+| How the text was read | Points of 64 | Quality 0-2 | Meaning of the normal reply kept |
 |---|---|---|---|
-| everything | 46 | 1.06 | 16 of 16 |
-| everything, other rounding | 49 | 1.25 | 13 |
-| start and newest only (`--read-far 0`) | 47 | 0.97 | 4.5 |
-| `--read-far 1024` | 48 | 1.06 | 9 |
-| `--read-far 4096` | 46 | 1.12 | 10.5 |
+| everything, other rounding | 49 | 1.09 | 12.5 of 16 |
+| `--read-far 4096` | 50 | 1.12 | 11 |
+| `--read-far 1024` | 45 | 0.94 | 5.5 |
 
-No loss of facts was found at these lengths, but the replies drift from the normal ones more often than rounding alone makes them, and 16 chats are few. What is
-misread stays in the memory for the rest of the chat. To keep what was read, exactly or not, use `--prompt-cache` or `--slot-save-path`.
+Three texts of 60000 tokens and three of 120000 that no rule had seen, with five questions each, Qwen2.5-7B-Instruct-1M:
 
-**Longer prompts lose facts for now.** With Qwen2.5-7B-Instruct-1M the first text of 120000 tokens lost several hidden facts with 1024 and with 4096 far
-tokens, one of 60000 tokens a little. The facts that got lost are those that connect two places of the text. Being looked into; use the normal reading
-there.
+| How the text was read | 60000 tokens: points of 60 | Quality | Meaning kept | 120000 tokens: points of 61 | Quality | Meaning kept |
+|---|---|---|---|---|---|---|
+| everything, other rounding | 54 | 1.43 | 11.5 of 15 | 49.5 | 1.27 | 5 of 15 |
+| `--read-far 4096` | 51 | 1.33 | 6.5 | 53.5 | 1.23 | 5 |
+| `--read-far 1024` | 48 | 1.47 | 6.5 | 47 | 1.23 | 6 |
+| the first version, 1024, see below | 47 | 1.17 | 5.5 | 42.5 | 0.87 | 2.5 |
+
+At 120000 tokens this model is at its limit: rounding alone changes two replies of three. Three more texts of each length are being read.
+
+So with 4096 far tokens the replies keep the facts that other rounding keeps. With 1024 they lose some in very long texts, mostly those that
+connect several places. What is misread stays in the memory for the rest of the chat. To keep what was read, exactly or not, use `--prompt-cache`
+or `--slot-save-path`.
+
+The first version drew all far blocks at random and let a block count as often as 1/probability, hundreds of times at the far end of a long
+text. In the texts of 120000 tokens it lost the most.
 
 Close relatives: Star Attention (NVIDIA, 2024), where a token sees its own block and the first one, and butterfly patterns, where the distance
-doubles from stage to stage. On this model a fixed butterfly was hardly better than no far tokens at all; drawing the blocks at random and
-weighting them made the difference.
+doubles from stage to stage. On this model a fixed butterfly was hardly better than no far tokens at all.
+
+### Both at once
+
+`--read-far 4096 --attn-blocks 0.25`, read blind in the same sheets:
+
+| | 12000 to 30000 tokens, of 64 points | 60000, of 60 | 120000, of 61 |
+|---|---|---|---|
+| everything read and answered, other rounding | 49 | 54 | 49.5 |
+| `--attn-blocks 0.25` alone | 46 | 52 | 49.5 |
+| `--read-far 4096` alone | 50 | 51 | 53.5 |
+| both | 50 | 51 | 49 |
+
+**The weak spot** is a question that collects statements about one thing from all over a text of 60000 tokens or more. There both together gave 15
+of 24 points, `--read-far 4096` alone 18, `--attn-blocks 0.25` alone 20 and other rounding 22. Such questions are better answered without
+`--attn-blocks`.
 
 ## The cut
 
@@ -138,10 +174,11 @@ the model on a card, `READ_FAR` reads the chat with `--read-far`, `STATE` keeps 
 
 ## Limits
 
-- One small model. Quality was read only up to 30000 tokens, and there on four chats.
+- Two models, Qwen2.5-1.5B-Instruct up to 30000 tokens and Qwen2.5-7B-Instruct-1M at 60000 and 120000, and the readers are language models.
 - Blocks: single new tokens, F16 and Q8_0 memory; on a card any memory type with a kernel for it, the same for keys and values. Sliding
   windows are left alone on a card. Everything not covered keeps the normal attention, and the log says so once.
-- `--read-far`: one chat per batch, the unified memory (the default of `llama-server`), no sliding windows.
+- `--read-far`: one chat per batch, no sliding windows, and no separate memories for several chats (`--no-kv-unified`). Where it cannot be used, the
+  log says so. A program that restores a chat with its own code has to call `llama_state_seq_set_tokens`, or its words are not known.
 - On a card with separate memories per chat (not the default), a chat is read in full after a shift until the hole is filled.
 - NVIDIA Turing and newer. Tested on one card, an RTX 2060. Other cards keep the normal attention.
 

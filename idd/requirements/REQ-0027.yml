@@ -1,11 +1,12 @@
 uid: REQ-0027
 type: requirement
 status: proposed
-title: Lead a reader back to where its words were mentioned before, for experiments
-text: While a long prompt is read, an environment variable gives the share of the
-  far tokens that is chosen by words. The blocks that hold the rarest words of the
-  batch are read for certain and count once, the same ones in every layer. The rest
-  is drawn at random from the others. Off by default.
+title: Lead a reader back to where its rare words were mentioned before
+text: 'While a long prompt is read, half of the far tokens are chosen by words: the
+  blocks that hold the rarest words of the batch are read for certain and count once,
+  the same ones in every layer. The rest is drawn at random from the others. The
+  words are those of the memory as it is, also after a chat was cut, shifted or copied.
+  An environment variable sets another share, for experiments.'
 rationale: Facts that need two mentions of a name to be connected were lost with
   1024 and with 4096 random far tokens, a little at 60000 tokens and badly at 120000.
   On recorded attention the rare words of a batch lead to three times as many of
@@ -16,7 +17,7 @@ normative: true
 links:
 - target: REQ-0023
   type: derives_from
-  stamp: sha256:3e02ff397cf6d1c3dea1477c54fe050fdf5d06510632a17842d7e4b9b6c238d1
+  stamp: sha256:e82c69ab980874a4475af52268eef3960b936cd02d13ccd42ceb2937b641cfa9
 attrs:
   priority: should
   origin: hybrid
