@@ -210,6 +210,7 @@ void llama_attn_blocks::look_up(const llama_kv_cache_context * kv, bool use_rows
     std::vector<llama_kv_chat> now;
     if (n_words <= 0 || share >= 1.0f || !kv || !kv->get_chats(use_rows, now)) { return; }
     static_assert(llama_attn_words::W == W, "other blocks");
+    const int64_t t_start = ggml_time_us();
     use_rows = use_rows && kv->get_n_kv_rows() > 0;
     led.resize(now.size());
     std::vector<int32_t> found;
@@ -222,6 +223,7 @@ void llama_attn_blocks::look_up(const llama_kv_cache_context * kv, bool use_rows
             if (b + 1 < old) { led[i].push_back(b + 1); }
         }
     }
+    stats.t_us += ggml_time_us() - t_start; // part of choosing
 }
 
 // one op as seen by the kernels
