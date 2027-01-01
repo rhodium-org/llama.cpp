@@ -6,11 +6,11 @@ text: 'An option lets the engine read a long prompt with a fixed amount of the p
   for each token: the first tokens, the newest ones, and blocks from in between.
   Half of these hold rare words of the batch that is read, the others are random,
   spread over doublings of the distance. The last batch, the one that asks for output,
-  looks at everything. Off unless asked for. With the recommended amount, 30000 tokens
-  are read clearly faster than by the exact attention and the gain grows with the
-  length, and complete replies after reading this way are judged on meaning beside
-  replies that differ in rounding only, because what is misread stays in the memory
-  for the rest of the chat.'
+  looks at everything. Off unless asked for. With the recommended amount, 4096 tokens
+  from in between, a processor reads 30000 tokens in at most three quarters of the
+  time of the exact attention, and a card 120000 in at most half. Complete replies
+  after reading this way are judged on meaning beside replies that differ in rounding
+  only, because what is misread stays in the memory for the rest of the chat.'
 rationale: Asked for by the owner, who also proposed the butterfly. 30000 tokens
   take the laptop about 20 minutes to read, 70% of it for attention, whose cost is
   the square of the length. A fixed share would stay quadratic. On recorded attention
@@ -39,6 +39,18 @@ links:
 - target: evidence:FND-0031
   type: supported_by
   stamp: sha256:c3a5dc8abc005b1b9e16d5e487b29632ab1cc69bb52b5498bc70684220955b11
+- target: evidence:FND-0037
+  type: supported_by
+  stamp: sha256:f0b180e76824e9729d410c0f56dd3fa859b0d84dee1bcea16de400a3552633fb
+- target: evidence:FND-0038
+  type: supported_by
+  stamp: sha256:213031a6f97f83caec3f4e0854723c5dc14695668e6844fb0f44dc545ed96027
+- target: evidence:FND-0040
+  type: supported_by
+  stamp: sha256:f7597967894a33be599ab815048dcdad103621f759666e4cbf8d4083ff5597b9
+- target: evidence:FND-0043
+  type: supported_by
+  stamp: sha256:cac659276778a452cafd6e4a72f17a0dbe1b63cbcb43b93fb64b4ef62ba4947f
 attrs:
   priority: must
   origin: hybrid

@@ -17,7 +17,19 @@ normative: true
 links:
 - target: REQ-0023
   type: derives_from
-  stamp: sha256:e82c69ab980874a4475af52268eef3960b936cd02d13ccd42ceb2937b641cfa9
+  stamp: sha256:b02a8f582689961fe5b85d8b8538edee60004510c4e6bf983dae53baa4ac4760
+- target: evidence:FND-0034
+  type: supported_by
+  stamp: sha256:314a08163bc2ab0d1e564b9d6f15a537ec3e104768e4f62d9ef6aa695cd9ddf6
+- target: evidence:FND-0037
+  type: supported_by
+  stamp: sha256:f0b180e76824e9729d410c0f56dd3fa859b0d84dee1bcea16de400a3552633fb
+- target: evidence:FND-0040
+  type: supported_by
+  stamp: sha256:f7597967894a33be599ab815048dcdad103621f759666e4cbf8d4083ff5597b9
+- target: evidence:QST-0001
+  type: relates
+  stamp: sha256:0b0cd23872c76eccc5c3d07e171c7d34bcf4f5134b8b500ec0354b93bd224bff
 attrs:
   priority: should
   origin: hybrid

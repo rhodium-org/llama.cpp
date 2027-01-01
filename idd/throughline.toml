@@ -135,5 +135,5 @@ attrs.origin = { type = "enum", values = ["human", "ai", "hybrid"] }
 [[sources]]
 namespace = "evidence"
 url = "https://github.com/rhodium-org/llm-sampling-study"
-ref = "v1.1.0"
+ref = "v1.2.0"
 subdir = "idd"

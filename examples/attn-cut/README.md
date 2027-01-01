@@ -10,8 +10,9 @@ long prompt. This branch has ways to do both faster.
 | `--read-far N` | Reads a long prompt with a fixed amount of the past for each token | approximate | CPU, cards that take lists of rows |
 | `--attn-cut SHARE` | Scores every key, but reads only the values that matter | approximate | CPU |
 
-**Recommended: `--attn-blocks 0.25`,** and `--read-far 4096` when a long prompt takes too long to read. Both may be used at once, with one weak spot,
-see [Both at once](#both-at-once). The cut is an older step on the way there.
+**Recommended: `--attn-blocks 0.25`,** and `--read-far 4096` when a long prompt takes too long to read, each alone or both at once. Both are
+approximate; what that costs was judged on complete replies, see [Replies to long texts](#replies-to-long-texts). The cut is an older step on the
+way there.
 
 ## Guided blocks
 
@@ -46,6 +47,15 @@ Laptop (Intel i5-8265U, 4 threads, 4-bit feed-forward weights, the rest Q8_0):
 | Q8_0 | 119932 | 1302-1374 | 769-782 | 487-498 | 168-185 | - | - |
 
 A token in an empty chat takes about 50 ms, so short chats gain little. `GGML_CPU_FA_GQA=0` switches the shared reads off.
+
+AMD Ryzen 7 PRO 4750G, 8 threads, without a card, Q4_K_M, two rounds on a computer that also does other work:
+
+| Memory | Tokens before | Main project | Shared reads | Blocks, all | Blocks, 25% |
+|---|---|---|---|---|---|
+| F16 | 6833 | 72-95 | 64-87 | 71-80 | 58-69 |
+| F16 | 29983 | 685-703 | 149-156 | 136-151 | 80-88 |
+| F16 | 59966 | 1363-1369 | 257-265 | 268-276 | 105-115 |
+| F16 | 119932 | 2649-2820 | 457-474 | 452-492 | 157-161 |
 
 RTX 2060 with the whole model on the card (Q4_K_M):
 
@@ -92,66 +102,51 @@ asks for output, looks at everything, and so does every token of the reply. Prom
 
 ### Speed
 
-From beginning to end, Qwen2.5-1.5B-Instruct. RTX 2060: the whole model on the card, two rounds. Laptop: as above, once each way.
+From beginning to end, Qwen2.5-1.5B-Instruct. RTX 2060: the whole model on the card, two rounds. Ryzen: 8 threads, two rounds. Laptop: 4 threads, once.
+"Normal" is the exact attention of this branch, with shared reads on a processor.
 
 | | Tokens | Normal | `--read-far 4096` | `--read-far 1024` |
 |---|---|---|---|---|
 | RTX 2060 | 30000 | 13.1 s | 11.9 s (1.1x) | 9.4 s (1.4x) |
-| RTX 2060 | 60000 | 41.9 s | 25.4 s (1.7x) | 18.8 s (2.2x) |
+| RTX 2060 | 60000 | 41-42 s | 25 s (1.6x) | 19 s (2.2x) |
 | RTX 2060 | 120000 | 149 s | 53 s (2.8x) | 38 s (3.9x) |
-| Laptop | 29982 | 21.0 min as the main project does, 17.5 min with shared reads | not timed yet | 9.3 min |
+| Ryzen 7 PRO 4750G | 29982 | 5.5-5.6 min, main project 7.4-7.5 min | 3.6-3.7 min | 2.8-2.9 min |
+| Laptop | 29982 | 17.5 min, main project 21.0 min | 11.1 min | 8.8 min |
 
-On the laptop it reads 54 to 56 tokens per second with 1024 far tokens, after 7000 tokens and after 30000; without them the speed falls from 44
-to 15.
+The gain grows with the length, because normal reading slows down and this does not: on the card 1024 far tokens stay at 3200 tokens per second.
 
-### Replies
+## Replies to long texts
 
-Complete replies, always written with the normal attention, read blind by two different models, Claude Opus 5.6 and Claude Sonnet 5.6. The
-yardstick is again the exact attention with other rounding.
+Complete replies, read blind by two different models, Claude Opus 5.6 and Claude Sonnet 5.6. Points, and how many replies keep the meaning of the
+normal one. The yardstick is again the exact attention with other rounding. The long texts did not shape the rules, and what would count as good
+enough was written down before: nine tenths of the points that other rounding gets.
 
-16 chats of 12000 to 30000 tokens, 1.5B model. 8 of them had four facts hidden at different depths, 4 asked about everything that was read:
-
-| How the text was read | Points of 64 | Quality 0-2 | Meaning of the normal reply kept |
+| Read / answered | 16 chats of 12000 to 30000 tokens, 1.5B model | Six texts of 60000 tokens, 7B model | Six texts of 120000 tokens, 7B model |
 |---|---|---|---|
-| everything, other rounding | 49 | 1.09 | 12.5 of 16 |
-| `--read-far 4096` | 50 | 1.12 | 11 |
-| `--read-far 1024` | 45 | 0.94 | 5.5 |
+| everything / normal, other rounding | 49 of 64, 12 of 16 | 106 of 120, 20 of 30 | 102 of 121, 14 of 30 |
+| `--read-far 4096` / normal | 50, 10.5 | 103, 11 | 108, 12 |
+| everything / `--attn-blocks 0.25` | 46, 10.5 | 106, 17 | 98.5, 14 |
+| `--read-far 4096` / `--attn-blocks 0.25` | 50, 9 | 101.5, 12.5 | 99, 10.5 |
 
-Three texts of 60000 tokens and three of 120000 that no rule had seen, with five questions each, Qwen2.5-7B-Instruct-1M:
+So the replies keep the facts, though they drift from the normal ones more often than rounding makes them. At 120000 tokens this model is at its
+limit: rounding alone changes every second reply. What was misread stays in the memory for the rest of the chat.
 
-| How the text was read | 60000 tokens: points of 60 | Quality | Meaning kept | 120000 tokens: points of 61 | Quality | Meaning kept |
-|---|---|---|---|---|---|---|
-| everything, other rounding | 54 | 1.43 | 11.5 of 15 | 49.5 | 1.27 | 5 of 15 |
-| `--read-far 4096` | 51 | 1.33 | 6.5 | 53.5 | 1.23 | 5 |
-| `--read-far 1024` | 48 | 1.47 | 6.5 | 47 | 1.23 | 6 |
-| the first version, 1024, see below | 47 | 1.17 | 5.5 | 42.5 | 0.87 | 2.5 |
+**Both at once are weaker at one thing:** a question that collects statements about something from all over a long text. There both together got 34
+of 48 points, each alone 39 and 40, other rounding 40. Letting the newest words of the chat lead the reply to such places was tried and did not help.
 
-At 120000 tokens this model is at its limit: rounding alone changes two replies of three. Three more texts of each length are being read.
+With fewer far tokens more is lost (the same readers, always answered with the normal attention):
 
-So with 4096 far tokens the replies keep the facts that other rounding keeps. With 1024 they lose some in very long texts, mostly those that
-connect several places. What is misread stays in the memory for the rest of the chat. To keep what was read, exactly or not, use `--prompt-cache`
-or `--slot-save-path`.
+| How the text was read | 16 chats of 12000 to 30000 tokens | Three texts of 60000 | Three texts of 120000 |
+|---|---|---|---|
+| everything, other rounding | 49 of 64, 12.5 of 16 | 54 of 60, 11.5 of 15 | 49.5 of 61, 5 of 15 |
+| `--read-far 4096` | 50, 11 | 51, 6.5 | 53.5, 5 |
+| `--read-far 1024` | 45, 5.5 | 48, 6.5 | 47, 6 |
+| first version: 1024, all at random, each counting in full | 49, 8.5 | 47, 5.5 | 42.5, 2.5 |
 
-The first version drew all far blocks at random and let a block count as often as 1/probability, hundreds of times at the far end of a long
-text. In the texts of 120000 tokens it lost the most.
+To keep what was read, exactly or not, use `--prompt-cache` or `--slot-save-path`.
 
 Close relatives: Star Attention (NVIDIA, 2024), where a token sees its own block and the first one, and butterfly patterns, where the distance
 doubles from stage to stage. On this model a fixed butterfly was hardly better than no far tokens at all.
-
-### Both at once
-
-`--read-far 4096 --attn-blocks 0.25`, read blind in the same sheets:
-
-| | 12000 to 30000 tokens, of 64 points | 60000, of 60 | 120000, of 61 |
-|---|---|---|---|
-| everything read and answered, other rounding | 49 | 54 | 49.5 |
-| `--attn-blocks 0.25` alone | 46 | 52 | 49.5 |
-| `--read-far 4096` alone | 50 | 51 | 53.5 |
-| both | 50 | 51 | 49 |
-
-**The weak spot** is a question that collects statements about one thing from all over a text of 60000 tokens or more. There both together gave 15
-of 24 points, `--read-far 4096` alone 18, `--attn-blocks 0.25` alone 20 and other rounding 22. Such questions are better answered without
-`--attn-blocks`.
 
 ## The cut
 

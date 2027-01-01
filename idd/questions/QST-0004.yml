@@ -1,9 +1,16 @@
 uid: QST-0004
 type: question
-status: proposed
+status: deleted
 title: Which model should stand for long contexts?
 text: The models used were trained for 32768 tokens. Replies at 60000 or 120000 tokens
   need another one.
 normative: false
 attrs:
   origin: ai
+deleted:
+  date: '2027-01-01'
+  reason: 'Answered: Qwen2.5-7B-Instruct-1M, replies at 60000 and 120000 tokens judged,
+    evidence REQ-0022, FND-0040 to FND-0042'
+  fingerprint: sha256:79da07775a68e8f7019ef1475f0dacf07b2e8b774f01cdc9f3a0966d36d048b4
+  from: proposed
+  outright: true

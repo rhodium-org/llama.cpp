@@ -18,6 +18,12 @@ links:
 - target: evidence:FND-0015
   type: supported_by
   stamp: sha256:8aeabded3c79ab556e8641b0fa880505ba93aa7c193a787f31fed59b90c6dea6
+- target: evidence:FND-0042
+  type: supported_by
+  stamp: sha256:c01ee454bf8455ede8872c0712b90412566e8258009e446abeef5911c8adc5e3
+- target: evidence:FND-0033
+  type: supported_by
+  stamp: sha256:60ebbeb2cfb2bf265fc758dde5243a05e4944c5a57aba450ea5f703f43dc78af
 attrs:
   priority: must
   origin: ai

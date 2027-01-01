@@ -14,7 +14,7 @@ links:
   stamp: sha256:7d10890c9fcbc80085212edf5c5732209a4c55fc8165f49b155166ba2e07a284
 - target: REQ-0023
   type: derives_from
-  stamp: sha256:3e02ff397cf6d1c3dea1477c54fe050fdf5d06510632a17842d7e4b9b6c238d1
+  stamp: sha256:b02a8f582689961fe5b85d8b8538edee60004510c4e6bf983dae53baa4ac4760
 attrs:
   origin: ai
   priority: must
