@@ -1594,6 +1594,12 @@ bool llama_kv_cache::get_chat_rows(const llama_ubatch & ubatch, std::vector<int3
     return true;
 }
 
+// tl: implements llama-fork/REQ-0027
+void llama_kv_cache::get_chat_tokens(const std::vector<int32_t> & rows, std::vector<llama_token> & tokens) const {
+    tokens.resize(rows.size());
+    for (size_t i = 0; i < rows.size(); ++i) { tokens[i] = v_cells[0].ext_get(rows[i]).tok; }
+}
+
 uint32_t llama_kv_cache::get_n_kv_rows(const llama_ubatch & ubatch) const {
     if (n_stream != 1) {
         return 0;
@@ -3430,6 +3436,10 @@ uint32_t llama_kv_cache_context::get_n_kv_rows() const {
 bool llama_kv_cache_context::get_chat_rows(std::vector<int32_t> & rows) const {
     rows.clear();
     return !ubatches.empty() && kv->get_chat_rows(ubatches[i_cur], rows);
+}
+
+void llama_kv_cache_context::get_chat_tokens(const std::vector<int32_t> & rows, std::vector<llama_token> & tokens) const {
+    kv->get_chat_tokens(rows, tokens);
 }
 
 bool llama_kv_cache_context::get_chats(bool use_rows, std::vector<llama_kv_chat> & res) const {

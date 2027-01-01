@@ -19,6 +19,7 @@ static void test_lists() {
     const int64_t F = llama_attn_read::FIRST, N = llama_attn_read::NEWEST, W = llama_attn_read::W, B = 256;
     assert(r.n_list(1 << 20, B, 0) == 0); // off
     r.far = 1024;
+    r.limit = 0.0f; // with a limit the far past counts less than once
     assert(r.n_list(1 << 20, B, 1) == 0 && r.n_list(1 << 20, 1, 0) == 0 && r.n_list(4000, B, 0) == 0); // output wanted, one token, too short
     const int64_t n = r.n_list(1 << 20, B, 0);
     assert(n > 0 && n == r.n_list(10000, B, 0) && n%256 == 0); // the same for every length
@@ -45,8 +46,9 @@ static void test_lists() {
         assert(near[n_cells - B - N - 2*W] >= near[F + (n_cells - F)/3] - 0.02); // thinner further back
     }
     // tl: verifies llama-fork/REQ-0025, llama-fork/TEST-0026
-    llama_attn_read lim = r;
-    lim.limit = 16.0f;
+    llama_attn_read lim;
+    lim.far = 1024;
+    assert(lim.limit == 16.0f && lim.words == 0.5f); // unless asked otherwise
     std::vector<int32_t> cl;
     std::vector<float> ll;
     int n_limited = 0;
@@ -64,7 +66,7 @@ static void test_lists() {
     text[3000] = text[39900] = 5000; // two rare words that come up again in the last batch
     text[20000] = text[39990] = 5001;
     std::vector<int32_t> found;
-    llama_attn_read::find(text, 40000, B, 8, found);
+    llama_attn_read::find(text, B, 8, found);
     const int32_t b1 = (3000 - F)/W, b2 = (20000 - F)/W;
     assert(found.size() == 8 && std::is_sorted(found.begin(), found.end()) && std::count(found.begin(), found.end(), b1) == 1 && std::count(found.begin(), found.end(), b2) == 1);
     for (int s = 0; s < 200; ++s) {
@@ -74,12 +76,14 @@ static void test_lists() {
         for (int32_t b : found) { const auto it = std::find(c.begin(), c.end(), (int32_t) (F + b*W)); assert(it != c.end() && lw[it - c.begin()] == 0.0f && it[W - 1] == F + b*W + W - 1); }
     }
     std::fill(text.end() - B, text.end(), 9999); // words that never came up
-    llama_attn_read::find(text, 40000, B, 8, found);
+    llama_attn_read::find(text, B, 8, found);
     assert(found.empty());
     r.far = 0;
     r.choose(10000, B, 1, c, lw);
     assert((int64_t) c.size() < F + N + B + W);
 }
+
+static int n_warned = 0; // that long prompts are read normally
 
 static void set_env(const char * name, const char * value) {
 #ifdef _WIN32
@@ -96,9 +100,9 @@ struct reader {
         if (ask && t->op == GGML_OP_FLASH_ATTN_EXT) { auto * r = (reader *) self; const int n = t->src[3]->ne[0]; r->n_seen = std::max(r->n_seen, n); r->n_least = std::min(r->n_least, n); }
         return !ask;
     }
-    reader(llama_model * m, int far, ggml_type type) : n_vocab(llama_vocab_n_tokens(llama_model_get_vocab(m))) {
+    reader(llama_model * m, int far, ggml_type type, bool unified = true, int n_chats = 1) : n_vocab(llama_vocab_n_tokens(llama_model_get_vocab(m))) {
         auto p = llama_context_default_params();
-        p.n_ctx = 12288; p.n_batch = p.n_ubatch = 256; p.n_threads = p.n_threads_batch = 4; p.kv_unified = true; p.type_k = p.type_v = type;
+        p.n_ctx = 12288*n_chats; p.n_batch = p.n_ubatch = 256; p.n_threads = p.n_threads_batch = 4; p.kv_unified = unified; p.n_seq_max = n_chats; p.type_k = p.type_v = type;
         p.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED; p.read_far = far; p.cb_eval = watch; p.cb_eval_user_data = this;
         ctx = llama_init_from_model(m, p);
         assert(ctx);
@@ -153,33 +157,59 @@ static void test_model(llama_model * m, ggml_type type) {
     assert(far.n_seen >= N + 200);
     printf("difference at the end %.1e\n", nmse(b, a));
     // tl: verifies llama-fork/REQ-0027, llama-fork/TEST-0028
-    set_env("LLAMA_ATTN_READ_WORDS", "0.5");
-    reader words(m, 1024, type), twice(m, 1024, type);
+    set_env("LLAMA_ATTN_READ_WORDS", "0");
+    reader drawn(m, 1024, type);
     set_env("LLAMA_ATTN_READ_WORDS", "");
-    words.read(0, N, false);
-    twice.read(0, N, false);
-    assert(words.n_seen <= 5632 && words.state() == twice.state() && words.state() != again.state());
+    reader same(m, 1024, type), cut(m, 1024, type);
+    drawn.read(0, N, false);
+    same.read(0, N, false);
+    assert(drawn.n_seen <= 5632 && same.n_seen <= 5632 && drawn.state() != same.state());
+    // the words are those of the chat as it is now, also after its end was replaced
+    cut.read(0, N, false, 7168);
+    llama_memory_seq_rm(llama_get_memory(cut.ctx), 0, 7168, -1);
+    cut.read(7168, N, false);
+    assert(cut.state() == same.state());
     // tl: verifies llama-fork/REQ-0026, llama-fork/TEST-0027
     for (const char * layers : { "0-999", "0-0" }) {
         set_env("LLAMA_ATTN_READ_FULL", layers);
-        reader some(m, 1024, type), same(m, -1, type);
+        reader some(m, 1024, type), full(m, -1, type);
         set_env("LLAMA_ATTN_READ_FULL", "");
         some.read(0, N, false);
         if (strcmp(layers, "0-999") == 0) {
-            same.read(0, N, false);
-            assert(some.n_least >= N && some.state() == same.state());
+            full.read(0, N, false);
+            assert(some.n_least >= N && some.state() == full.state());
         } else {
             assert(some.n_seen >= N && some.n_least <= 5632); // one layer sees everything, the others their lists
         }
     }
     assert(nmse(b, a) > 0.0 && nmse(b, a) < 0.2);
+    // tl: verifies llama-fork/REQ-0028, llama-fork/REQ-0020, llama-fork/TEST-0029
+    assert(n_warned == 0);
+    if (type != GGML_TYPE_F16) { return; } // the same for every type
+    {
+        reader one(m, 1024, type, false);
+        assert(n_warned == 0);
+        one.read(0, N, false);
+        assert(one.n_seen <= 5632 && one.state() == same.state());
+    }
+    {
+        reader two(m, 1024, type, false, 2), none(m, -1, type, false, 2);
+        assert(n_warned == 1);
+        two.read(0, N, false);
+        none.read(0, N, false);
+        assert(two.n_seen >= N && two.state() == none.state());
+    }
+    n_warned = 0;
 }
 
 int main(int argc, char ** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     test_lists();
     llama_backend_init();
-    llama_log_set([](ggml_log_level level, const char * s, void *) { if (level == GGML_LOG_LEVEL_ERROR) { fputs(s, stderr); } }, nullptr);
+    llama_log_set([](ggml_log_level level, const char * s, void *) {
+        n_warned += level == GGML_LOG_LEVEL_WARN && strstr(s, "--read-far does not cover") != nullptr;
+        if (level == GGML_LOG_LEVEL_ERROR) { fputs(s, stderr); }
+    }, nullptr);
     const bool card = llama_supports_gpu_offload();
     for (int i = 1; i < argc; ++i) {
         // tl: verifies llama-fork/REQ-0024, llama-fork/TEST-0025

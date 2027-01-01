@@ -443,18 +443,11 @@ llama_context::llama_context(
     if (params.read_far >= 0) {
         attn_read = std::make_unique<llama_attn_read>();
         attn_read->far = params.read_far;
-        // tl: implements llama-fork/REQ-0025
-        const char * LLAMA_ATTN_READ_LIMIT = getenv("LLAMA_ATTN_READ_LIMIT");
-        if (LLAMA_ATTN_READ_LIMIT) {
-            attn_read->limit = std::max(0.0f, strtof(LLAMA_ATTN_READ_LIMIT, nullptr));
-            LLAMA_LOG_WARN("%s: a cell counts at most %.1f times while a prompt is read (LLAMA_ATTN_READ_LIMIT)\n", __func__, attn_read->limit);
-        }
-        // tl: implements llama-fork/REQ-0027
-        const char * LLAMA_ATTN_READ_WORDS = getenv("LLAMA_ATTN_READ_WORDS");
-        if (LLAMA_ATTN_READ_WORDS) {
-            attn_read->words = std::min(1.0f, std::max(0.0f, strtof(LLAMA_ATTN_READ_WORDS, nullptr)));
-            LLAMA_LOG_WARN("%s: %.0f%% of the far tokens are chosen by words while a prompt is read (LLAMA_ATTN_READ_WORDS)\n", __func__, 100.0f*attn_read->words);
-        }
+        // tl: implements llama-fork/REQ-0025, llama-fork/REQ-0027
+        const auto env = [](const char * name, float def) { const char * v = getenv(name); return v && *v ? strtof(v, nullptr) : def; }; // for experiments
+        attn_read->limit = std::max(0.0f, env("LLAMA_ATTN_READ_LIMIT", attn_read->limit));
+        attn_read->words = std::min(1.0f, std::max(0.0f, env("LLAMA_ATTN_READ_WORDS", attn_read->words)));
+        LLAMA_LOG_INFO("%s: long prompts are read with %d far tokens, %.0f%% of them chosen by rare words, a cell counts at most %.0f times (0 = no limit)\n", __func__, attn_read->far, 100.0f*attn_read->words, attn_read->limit);
         // tl: implements llama-fork/REQ-0026
         const char * LLAMA_ATTN_READ_FULL = getenv("LLAMA_ATTN_READ_FULL"); // FIRST-LAST
         if (LLAMA_ATTN_READ_FULL && sscanf(LLAMA_ATTN_READ_FULL, "%d-%d", &attn_read->full_first, &attn_read->full_last) == 2) {
@@ -469,7 +462,9 @@ llama_context::llama_context(
         output_elim = llama_output_elim::init(model.output, tied ? model.tok_embd : nullptr, params.n_output_elim, params.output_elim_optimism, cparams.n_threads);
         cparams.output_elim = output_elim.get();
     }
-    cparams.kv_unified     = params.kv_unified;
+    // tl: implements llama-fork/REQ-0028
+    // one chat has the same memory either way, and only a unified one is read through lists of cells
+    cparams.kv_unified     = params.kv_unified || (attn_read && cparams.n_seq_max == 1);
     cparams.kv_quantized   = ggml_is_quantized(params.type_k) || ggml_is_quantized(params.type_v);
 
     // resolved for each reserve, see resolve_act_type()
@@ -769,6 +764,17 @@ llama_context::llama_context(
         if (!cparams.flash_attn) {
             if (ggml_is_quantized(params.type_v)) {
                 throw std::runtime_error("quantized V cache was requested, but this requires Flash Attention");
+            }
+        }
+
+        // tl: implements llama-fork/REQ-0028
+        if (attn_read) {
+            const char * why =
+                !dynamic_cast<const llama_kv_cache *>(memory.get()) || hparams.n_swa != 0 ? "the memory of this model"            :
+                !cparams.kv_unified                                                       ? "chats with separate memories, try --kv-unified" :
+                !cparams.fused_kv_rows                                                    ? "an attention that cannot read lists of cells"   : nullptr;
+            if (why) {
+                LLAMA_LOG_WARN("%s: long prompts are read normally, --read-far does not cover %s\n", __func__, why);
             }
         }
     }

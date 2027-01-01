@@ -1,0 +1,22 @@
+uid: REQ-0028
+type: requirement
+status: proposed
+title: Read long prompts faster in every program, or say why not
+text: With a single chat, --read-far works whatever layout of the memory the program
+  asks for. With several chats that each have a memory of their own, with a kind
+  of memory it does not cover, such as a sliding window, and with an attention that
+  cannot read lists of cells, prompts are read normally and the log says so once,
+  when the program starts.
+rationale: 'Found on 1 January 2027 while checking the real server: it worked only
+  with the memory that all chats share, which is the server''s default with four
+  slots. With one slot (-np 1) and in llama-completion the option did nothing and
+  nobody was told, which looks like perfect quality. For one chat the two layouts
+  are the same memory, so the engine can take the shared one.'
+normative: true
+links:
+- target: REQ-0023
+  type: derives_from
+  stamp: sha256:3e02ff397cf6d1c3dea1477c54fe050fdf5d06510632a17842d7e4b9b6c238d1
+attrs:
+  priority: must
+  origin: ai

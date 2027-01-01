@@ -3157,7 +3157,7 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
     ).set_env("LLAMA_ARG_ATTN_BLOCKS"));
     add_opt(common_arg(
         {"--read-far"}, "N",
-        "read long prompts at a cost per token that does not grow: every token looks at the first 256 tokens, the newest 1024 and N from in between in random blocks, thinner the further back; try 1024 (default: at everything) [EXPERIMENTAL]",
+        "read long prompts at a cost per token that does not grow: every token looks at the first 256 tokens, the newest 1024 and N from in between, half of them where the rare words it reads were mentioned before, half in random blocks, thinner the further back; try 4096 (default: at everything) [EXPERIMENTAL]",
         [](common_params & params, int value) {
             if (value < 0) {
                 throw std::invalid_argument("--read-far must not be negative");

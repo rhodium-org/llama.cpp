@@ -1,0 +1,16 @@
+uid: TEST-0029
+type: test
+status: proposed
+title: One chat is read with lists in either layout, and every other case is announced
+text: 'test-attn-read: with one chat and separate memories asked for, the lists are
+  as short and the state is the same as with the shared memory; with two chats and
+  separate memories everything is read and the log holds one warning; without the
+  option there is none.'
+normative: false
+links:
+- target: REQ-0028
+  type: verifies
+  stamp: sha256:25cee2d3e1e84f4d99d7278821b2887463abb58a1f8d94f8d7a74939eba228e8
+attrs:
+  method: automated
+  origin: ai

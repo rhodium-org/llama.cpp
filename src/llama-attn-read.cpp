@@ -73,9 +73,9 @@ void llama_attn_read::choose(int64_t n_cells, int64_t n_tokens, uint32_t seed, s
 }
 
 // tl: implements llama-fork/REQ-0027
-void llama_attn_read::find(const std::vector<llama_token> & tokens, int64_t n_cells, int64_t n_tokens, int64_t n, std::vector<int32_t> & blocks) {
+void llama_attn_read::find(const std::vector<llama_token> & tokens, int64_t n_tokens, int64_t n, std::vector<int32_t> & blocks) {
     blocks.clear();
-    const int64_t n_far = (n_cells - n_tokens - NEWEST - FIRST)/W;
+    const int64_t n_cells = tokens.size(), n_far = (n_cells - n_tokens - NEWEST - FIRST)/W;
     if (n <= 0 || n_far <= 0) { return; }
     std::unordered_map<llama_token, std::vector<int32_t>> where; // the blocks that hold a word of the batch
     for (int64_t i = n_cells - n_tokens; i < n_cells; ++i) { if (tokens[i] >= 0) { where[tokens[i]]; } }
@@ -97,18 +97,6 @@ void llama_attn_read::find(const std::vector<llama_token> & tokens, int64_t n_ce
         std::nth_element(blocks.begin(), blocks.begin() + n, blocks.end(), [&](int32_t a, int32_t b) { return score[a] != score[b] ? score[a] > score[b] : a > b; });
         blocks.resize(n);
         std::sort(blocks.begin(), blocks.end());
-    }
-}
-
-void llama_attn_read::remember(const llama_ubatch & ubatch) const {
-    for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
-        const llama_pos pos = ubatch.pos[i];
-        if (pos < 0) { continue; }
-        for (int32_t s = 0; s < ubatch.n_seq_id[i]; ++s) {
-            auto & text = texts[ubatch.seq_id[i][s]];
-            if ((size_t) pos >= text.size()) { text.resize(pos + 1, -1); }
-            text[pos] = ubatch.token ? ubatch.token[i] : -1;
-        }
     }
 }
 
@@ -137,7 +125,6 @@ std::unique_ptr<llm_graph_input_attn_read> llm_graph_input_attn_read::make(const
 }
 
 void llm_graph_input_attn_read::set_input(const llama_ubatch * ubatch) {
-    if (read.words > 0.0f) { read.remember(*ubatch); }
     stats.n_batch++;
     if (!is_active() || !rows->buffer || !mask->buffer) { return; }
     GGML_ASSERT(ggml_backend_buffer_is_host(rows->buffer) && ggml_backend_buffer_is_host(mask->buffer));
@@ -151,9 +138,9 @@ void llm_graph_input_attn_read::set_input(const llama_ubatch * ubatch) {
     int n_full = 0;
     std::vector<int32_t> certain;
     if (read.words > 0.0f) {
-        const auto & text = read.texts[ubatch->seq_id[0][0]];
-        // without gaps in the positions, cell i of the chat holds position i
-        if (ubatch->pos[n_tokens - 1] == n_cells - 1 && (int64_t) text.size() >= n_cells) { llama_attn_read::find(text, n_cells, n_tokens, (int64_t) (read.words*read.far/W), certain); }
+        std::vector<llama_token> tokens;
+        kv->get_chat_tokens(all, tokens);
+        llama_attn_read::find(tokens, n_tokens, (int64_t) (read.words*read.far/W), certain);
         stats.n_word += certain.size();
     }
     for (int64_t il = 0; il < rows->ne[1]; ++il) {
