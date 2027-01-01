@@ -1,0 +1,17 @@
+uid: TEST-0030
+type: test
+status: proposed
+title: Reading on after a restore gives the state of reading without one
+text: 'test-attn-read: half a text is read, its state is restored in another context
+  and read on with far tokens. With the tokens given back the state is the same as
+  without the restore; without them it differs. server_read_check.py of the study:
+  after a slot was saved and restored, a long second message gets the same reply
+  as without that.'
+normative: false
+links:
+- target: REQ-0029
+  type: verifies
+  stamp: sha256:d83b0a5e04cd83d5717478c35ba493994386532dd5080875f55be322b2448180
+attrs:
+  method: automated
+  origin: ai

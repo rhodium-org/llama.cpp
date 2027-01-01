@@ -1,7 +1,7 @@
 // Compares attention cuts on long conversations. Every conversation is read once with the exact attention, then each
 // configuration continues from the same saved state, so that only generation differs.
 // Each input line: number of tokens to read, then the token ids. Config: exact, the cut (0.001), the cut with sampling (0.001s)
-// or guided blocks with the share to read (b0.25, b1 = exact), or the exact attention with another number of threads (t3): that
+// or guided blocks with the share to read (b0.25, b1 = exact; b0.25w = and the blocks that hold the newest words), or the exact attention with another number of threads (t3): that
 // changes nothing but the rounding, and still many replies. It is the yardstick for all the others. On a card, where threads do not
 // matter, the yardstick is noflash: the exact attention from separate operations. It keeps its values in another order, so it reads the chat itself
 // env STATE=prefix: keep the state of every conversation in a file and use it if it is there, so that a long text is read once
@@ -31,6 +31,14 @@
 #include <sstream>
 #include <string>
 #include <vector>
+
+static void set_env(const char * name, const char * value) {
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
 
 int main(int argc, char ** argv) {
     if (argc < 6) {
@@ -134,6 +142,7 @@ int main(int argc, char ** argv) {
             cp.n_threads = atoi(c.c_str() + 1);
         } else if (c[0] == 'b') {
             cp.attn_blocks = atof(c.c_str() + 1);
+            set_env("LLAMA_ATTN_BLOCKS_WORDS", c.back() == 'w' ? "32" : "0");
         } else if (c != "exact" && c != "noflash") {
             cp.attn_cut = atof(c.c_str());
             cp.attn_cut_sample = c.back() == 's';
@@ -205,6 +214,7 @@ int main(int argc, char ** argv) {
             }
             for (int i = 0; i < repeat; ++i) {
                 if (llama_state_seq_set_data(c, state.data(), state.size(), i) == 0) { fprintf(stderr, "state not restored\n"); exit(1); }
+                if (!llama_state_seq_set_tokens(c, i, prompt.data(), n_r)) { fprintf(stderr, "no tokens for the restored state\n"); exit(1); }
                 if (i > 0) {
                     llama_memory_seq_add(mem, i, -1, -1, i*n_r);
                     llama_memory_seq_cp(mem, i, 0, -1, -1);

@@ -1,0 +1,23 @@
+uid: REQ-0030
+type: requirement
+status: proposed
+title: Lead a reply to where its newest words were mentioned before, for experiments
+text: While a reply is written with guided blocks, an environment variable gives
+  a number of blocks that are read for certain because they hold the rarest of the
+  newest 128 words of the chat, each with the block after it. They take at most a
+  quarter of what may be read and count once. The same rule and the same index of
+  words serve fast reading. On a card and on the processor, for one chat and for
+  several. The statistics say how many blocks were chosen by words. Off by default.
+rationale: After reading with 4096 far tokens, replies with 25% guided blocks lost
+  scattered statements about one thing (evidence REQ-0026). Guided blocks find a
+  place only if attention was there lately or by chance, and after approximate reading
+  the first look is weaker. Measured without the engine, 32 such blocks hold 95%
+  of what the answers needed, a hundredth of the text.
+normative: true
+links:
+- target: REQ-0009
+  type: derives_from
+  stamp: sha256:b8cd54053c19f04c4e4a823b85a28fffe86156778ae49d82e7fbb469ac2c6388
+attrs:
+  priority: should
+  origin: ai

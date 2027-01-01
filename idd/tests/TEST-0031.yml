@@ -1,0 +1,19 @@
+uid: TEST-0031
+type: test
+status: proposed
+title: A rare word in the newest tokens brings back its block
+text: 'test-attn-blocks: the block that holds a rare word of the newest tokens is
+  among the blocks chosen, with the one after it, whatever its attention; no more
+  than a quarter of the share goes to words. test-attn-options, and test-attn-blocks-cuda
+  on a card: through whole models the words choose other blocks than chance, and
+  the same ones in every run, for one chat, for chats in turns and for chats computed
+  together. test-attn-read: a context that reads with far tokens and answers with
+  blocks gives the replies of a context that only got what was read.'
+normative: false
+links:
+- target: REQ-0030
+  type: verifies
+  stamp: sha256:2513cbc491ecc614a3b6eb43f00e9feeba3c07096496664d47fd0285562976ab
+attrs:
+  method: automated
+  origin: ai

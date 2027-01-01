@@ -227,7 +227,11 @@ public:
     // see llama_kv_cache_context
     bool get_chats(const llama_ubatch & ubatch, const slot_info & sinfo, bool use_rows, std::vector<llama_kv_chat> & res) const;
     bool get_chat_rows(const llama_ubatch & ubatch, std::vector<int32_t> & rows) const;
-    void get_chat_tokens(const std::vector<int32_t> & rows, std::vector<llama_token> & tokens) const;
+    void get_tokens(llama_seq_id seq_id, bool use_rows, std::vector<llama_token> & tokens) const;
+    uint64_t get_n_edits(llama_seq_id seq_id) const;
+
+    // after a state was restored: the token at position i is tokens[i]. false if there is no such chat
+    bool seq_set_tokens(llama_seq_id seq_id, const llama_token * tokens, size_t n_tokens);
 
     // padded length of the longest cell list of the slices; 0 if kv_rows are not used (multiple streams)
     uint32_t get_n_kv_rows(const llama_ubatch & ubatch) const;
@@ -485,8 +489,12 @@ public:
     // the rows of the only chat of the current ubatch in the order of the positions, false if the ubatch is not the end of one chat
     bool get_chat_rows(std::vector<int32_t> & rows) const;
 
-    // the tokens these rows were made from, LLAMA_TOKEN_NULL if that is not known: embeddings, or a state that was restored
-    void get_chat_tokens(const std::vector<int32_t> & rows, std::vector<llama_token> & tokens) const;
+    // the tokens that the cells of a chat were made from, LLAMA_TOKEN_NULL where that is not known: embeddings, or a restored state, see
+    // seq_set_tokens. use_rows: in the order of the positions, otherwise of the cells of its cache
+    void get_tokens(llama_seq_id seq_id, bool use_rows, std::vector<llama_token> & tokens) const;
+
+    // how often the cells of a chat were changed other than by adding tokens
+    uint64_t get_n_edits(llama_seq_id seq_id) const;
 
     ggml_type type_k() const;
     ggml_type type_v() const;

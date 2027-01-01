@@ -718,6 +718,13 @@ const llama_tokens & server_tokens::get_tokens() const {
     return tokens;
 }
 
+// tl: implements llama-fork/REQ-0029
+void server_tokens::give_to(llama_context * ctx, llama_seq_id seq_id) const {
+    if (!has_mtmd) { // with media, token i need not be at position i
+        llama_state_seq_set_tokens(ctx, seq_id, tokens.data(), tokens.size());
+    }
+}
+
 std::vector<char> server_tokens::serialize() const {
     static_assert(sizeof(llama_token) == sizeof(uint32_t), "unexpected llama_token size");
 

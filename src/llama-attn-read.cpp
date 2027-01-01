@@ -10,7 +10,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <unordered_map>
 
 static constexpr int64_t FIRST = llama_attn_read::FIRST, NEWEST = llama_attn_read::NEWEST, W = llama_attn_read::W;
 static constexpr int64_t PAD = 256; // the kernels want lists of whole 256 rows
@@ -72,34 +71,6 @@ void llama_attn_read::choose(int64_t n_cells, int64_t n_tokens, uint32_t seed, s
     add(newest, n_cells, 0.0f);
 }
 
-// tl: implements llama-fork/REQ-0027
-void llama_attn_read::find(const std::vector<llama_token> & tokens, int64_t n_tokens, int64_t n, std::vector<int32_t> & blocks) {
-    blocks.clear();
-    const int64_t n_cells = tokens.size(), n_far = (n_cells - n_tokens - NEWEST - FIRST)/W;
-    if (n <= 0 || n_far <= 0) { return; }
-    std::unordered_map<llama_token, std::vector<int32_t>> where; // the blocks that hold a word of the batch
-    for (int64_t i = n_cells - n_tokens; i < n_cells; ++i) { if (tokens[i] >= 0) { where[tokens[i]]; } }
-    for (int64_t b = 0; b < n_far; ++b) {
-        for (int64_t i = FIRST + b*W; i < FIRST + (b + 1)*W; ++i) {
-            const auto it = where.find(tokens[i]);
-            if (it != where.end() && (it->second.empty() || it->second.back() != b)) { it->second.push_back(b); }
-        }
-    }
-    // the fourth power lets one name that was mentioned once win over many half common words
-    std::vector<double> score(n_far, 0.0);
-    for (const auto & w : where) {
-        if (w.second.empty()) { continue; }
-        const double rare = std::log((double) n_far/w.second.size());
-        for (int32_t b : w.second) { score[b] += rare*rare*rare*rare; }
-    }
-    for (int64_t b = 0; b < n_far; ++b) { if (score[b] > 0.0) { blocks.push_back(b); } }
-    if ((int64_t) blocks.size() > n) {
-        std::nth_element(blocks.begin(), blocks.begin() + n, blocks.end(), [&](int32_t a, int32_t b) { return score[a] != score[b] ? score[a] > score[b] : a > b; });
-        blocks.resize(n);
-        std::sort(blocks.begin(), blocks.end());
-    }
-}
-
 llm_graph_input_attn_read::llm_graph_input_attn_read(const llama_attn_read & read, const llama_kv_cache_context * kv, ggml_context * ctx, const llama_ubatch & ubatch, int64_t n_list, int64_t n_layer) :
     read(read), kv(kv), n_list(n_list), n_tokens(ubatch.n_tokens) {
     if (n_list == 0) { return; }
@@ -137,10 +108,13 @@ void llm_graph_input_attn_read::set_input(const llama_ubatch * ubatch) {
     std::vector<ggml_fp16_t> line(n_list);
     int n_full = 0;
     std::vector<int32_t> certain;
+    // tl: implements llama-fork/REQ-0027
     if (read.words > 0.0f) {
-        std::vector<llama_token> tokens;
-        kv->get_chat_tokens(all, tokens);
-        llama_attn_read::find(tokens, n_tokens, (int64_t) (read.words*read.far/W), certain);
+        const llama_seq_id seq_id = ubatch->seq_id[0][0];
+        const auto & chat = read.index.follow(kv, true, seq_id, n_cells, kv->get_n_edits(seq_id), ubatch->token, n_tokens);
+        static_assert(llama_attn_words::W == W && FIRST%W == 0, "other blocks");
+        chat.find(n_tokens, FIRST/W, (n_cells - n_tokens - NEWEST)/W, (int64_t) (read.words*read.far/W), certain);
+        for (auto & b : certain) { b -= FIRST/W; } // counted from the first far block
         stats.n_word += certain.size();
     }
     for (int64_t il = 0; il < rows->ne[1]; ++il) {

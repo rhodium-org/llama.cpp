@@ -137,6 +137,40 @@ int main() {
         assert(std::fabs(mean/all - 1.0) < 0.01 && std::fabs(n/reps - 20.0) < 0.1);
     }
 
+    // a rare word of the newest tokens leads back to its block, which is read whatever it held, with the one after it
+    // tl: verifies llama-fork/REQ-0030, llama-fork/TEST-0031
+    {
+        const int64_t n = 20000, old = llama_attn_blocks::n_old(n);
+        std::vector<llama_token> text(n);
+        for (int64_t i = 0; i < n; ++i) { text[i] = (i*7919 + i/97)%100; }
+        text[5000] = text[n - 100] = 5000;
+        text[9000] = text[n - 200] = 5001; // not among the newest 128
+        llama_attn_words::chat chat;
+        for (llama_token t : text) { chat.add(t); }
+        llama_attn_blocks a;
+        a.share = 0.25f;
+        assert(a.most_words(n) == 0);
+        a.n_words = 32;
+        assert(a.most_words(n) == 19 && a.most_words(1000) == 0 && a.most_words(1 << 20) == 32);
+        std::vector<int32_t> found;
+        chat.find(llama_attn_blocks::N_NEW, 1, old, 4, found);
+        assert(found.size() == 4 && std::is_sorted(found.begin(), found.end()) && std::count(found.begin(), found.end(), 5000/W) == 1 && std::count(found.begin(), found.end(), 9000/W) == 0);
+        const std::vector<int32_t> led = { (int32_t) (5000/W), (int32_t) (5000/W + 1) };
+        std::vector<float> held(old, 0.0f);
+        std::vector<llama_attn_blocks::pick> p;
+        int by_chance = 0;
+        for (int s = 0; s < 200; ++s) {
+            for (const auto * l : { &led, (const std::vector<int32_t> *) nullptr }) {
+                a.choose(held.data(), old, n, 7919u*s + 1, p, l);
+                int hit = 0;
+                for (const auto & x : p) { hit += x.weight == 1.0f && (x.block == led[0] || x.block == led[1]); }
+                assert(p.size() <= 0.25*n/W + 3);
+                if (l) { assert(hit == 2); } else { by_chance += hit; }
+            }
+        }
+        assert(by_chance == 0); // drawn ones count more than once
+    }
+
     // the usual sharing, no sharing, and one key head for more query heads than are computed together
     const int64_t layouts[][3] = { { 64, 12, 2 }, { 32, 4, 4 }, { 128, 12, 1 } };
     for (const auto & layout : layouts) for (ggml_type type : { GGML_TYPE_F16, GGML_TYPE_Q8_0 }) {

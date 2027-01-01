@@ -22,7 +22,16 @@ struct config {
     const char * name;
     float blocks, cut;
     bool  sample, exact;
+    const char * words = "0";
 };
+
+static void set_env(const char * name, const char * value) {
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
 
 enum chats { ONE = 1, TURNS = 2, TOGETHER = 3 };
 static const char * chats_name[] = { "", "one chat", "two in turns", "two together" };
@@ -39,6 +48,7 @@ static std::vector<float> run(llama_model * model, const config & c, bool unifie
     static char op[32];
     snprintf(op, sizeof(op), "%s", c.blocks > 0.0f ? "attn_blocks" : "attn_cut");
     p.cb_eval = count_ops; p.cb_eval_user_data = op;
+    set_env("LLAMA_ATTN_BLOCKS_WORDS", c.words);
     llama_context * ctx = llama_init_from_model(model, p);
     assert(ctx);
     llama_batch b = llama_batch_init(512, 0, 1);
@@ -86,6 +96,7 @@ int main(int argc, char ** argv) {
     const config configs[] = {
         { "blocks, all",       1.00f, -1.0f,   false, true  },
         { "blocks, half",      0.50f, -1.0f,   false, false },
+        { "blocks, words",     0.50f, -1.0f,   false, false, "8" },
         { "cut at 0",         -1.00f,  0.0f,   false, true  },
         { "cut, sampled",     -1.00f,  0.005f, true,  false },
     };
@@ -102,6 +113,7 @@ int main(int argc, char ** argv) {
                 for (chats how : { ONE, TURNS, TOGETHER }) {
                     const auto ref = run(model, normal, unified, type, how);
                     assert(n_ops == 0); // off by default
+                    std::vector<float> before;
                     for (const auto & c : configs) {
                         if (how == TOGETHER && c.cut >= 0.0f) { continue; } // the cut takes one chat at a time
                         const auto   a = run(model, c, unified, type, how);
@@ -113,13 +125,17 @@ int main(int argc, char ** argv) {
                         if (c.exact) { assert(e < (type == GGML_TYPE_F16 ? 1e-6 : 1e-2)); }
                         // the others leave something out, for every chat: a memory that got lost would read everything and differ in nothing
                         else { assert(e > 1e-9 && e < 0.1); }
+                        // the words choose other blocks, and the same ones again
+                        // tl: verifies llama-fork/REQ-0030, llama-fork/TEST-0031
+                        if (strcmp(c.words, "0") != 0) { assert(a != before && a == run(model, c, unified, type, how)); }
+                        before = a;
                     }
                 }
             }
         }
         // not covered: the normal attention answers, and the log says so once
         const auto ref = run(model, normal, true, GGML_TYPE_Q4_0, ONE);
-        for (int j : { 1, 3 }) {
+        for (int j : { 1, 2, 4 }) {
             n_warned = 0;
             const auto a = run(model, configs[j], true, GGML_TYPE_Q4_0, ONE);
             assert(n_ops == 0 && n_warned == 1 && a == ref);

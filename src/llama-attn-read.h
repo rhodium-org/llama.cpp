@@ -1,5 +1,6 @@
 #pragma once
 
+#include "llama-attn-words.h"
 #include "llama-graph.h"
 
 #include <memory>
@@ -27,8 +28,7 @@ struct llama_attn_read {
     bool is_full(int il) const { return il >= full_first && il <= full_last; }
     // share of the far tokens that is chosen by words
     float words = 0.5f;
-    // tokens: of the chat in the order of their positions, the n_tokens of the batch last, negative = not known. Finds at most n blocks, in order
-    static void find(const std::vector<llama_token> & tokens, int64_t n_tokens, int64_t n, std::vector<int32_t> & blocks);
+    mutable llama_attn_words index;
 
     // length of the lists for a batch, 0 = the normal attention is wanted
     int64_t n_list(int64_t n_cells, int64_t n_tokens, int64_t n_outputs) const;

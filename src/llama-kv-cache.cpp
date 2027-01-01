@@ -1544,6 +1544,10 @@ void llama_kv_cache::edited(llama_seq_id seq_id) {
     }
 }
 
+uint64_t llama_kv_cache::get_n_edits(llama_seq_id seq_id) const {
+    return (size_t) seq_id < n_edits.size() ? n_edits[seq_id] : 0;
+}
+
 // tl: implements llama-fork/REQ-0010, llama-fork/REQ-0022
 bool llama_kv_cache::get_chats(const llama_ubatch & ubatch, const slot_info & sinfo, bool use_rows, std::vector<llama_kv_chat> & res) const {
     res.clear();
@@ -1565,7 +1569,7 @@ bool llama_kv_cache::get_chats(const llama_ubatch & ubatch, const slot_info & si
         }
         // the lists are in the order of the positions, so a token without edits in between is added at the end
         const int64_t n_cells = use_rows ? cells.seq_n_cells(seq_id) : cells.used_max_p1();
-        res.push_back({ seq_id, ubatch.pos[i], n_cells, (size_t) seq_id < n_edits.size() ? n_edits[seq_id] : 0 });
+        res.push_back({ seq_id, ubatch.pos[i], n_cells, get_n_edits(seq_id) });
     }
     return true;
 }
@@ -1595,9 +1599,29 @@ bool llama_kv_cache::get_chat_rows(const llama_ubatch & ubatch, std::vector<int3
 }
 
 // tl: implements llama-fork/REQ-0027
-void llama_kv_cache::get_chat_tokens(const std::vector<int32_t> & rows, std::vector<llama_token> & tokens) const {
-    tokens.resize(rows.size());
-    for (size_t i = 0; i < rows.size(); ++i) { tokens[i] = v_cells[0].ext_get(rows[i]).tok; }
+void llama_kv_cache::get_tokens(llama_seq_id seq_id, bool use_rows, std::vector<llama_token> & tokens) const {
+    tokens.clear();
+    const auto & cells = v_cells[seq_to_stream[seq_id]];
+    if (use_rows) {
+        for (const auto & p : cells.seq_pos_get(seq_id)) { tokens.push_back(cells.ext_get(p.second).tok); }
+    } else {
+        for (uint32_t i = 0; i < cells.used_max_p1(); ++i) { tokens.push_back(!cells.is_empty(i) && cells.seq_has(i, seq_id) ? cells.ext_get(i).tok : LLAMA_TOKEN_NULL); }
+    }
+}
+
+// tl: implements llama-fork/REQ-0029
+bool llama_kv_cache::seq_set_tokens(llama_seq_id seq_id, const llama_token * tokens, size_t n_tokens) {
+    if (other || seq_id < 0 || (size_t) seq_id >= seq_to_stream.size()) { return false; }
+    auto & cells = v_cells[seq_to_stream[seq_id]];
+    if (cells.seq_pos_get(seq_id).empty()) { return false; }
+    for (const auto & p : cells.seq_pos_get(seq_id)) {
+        if (p.first < 0 || (size_t) p.first >= n_tokens) { continue; }
+        auto ext = cells.ext_get(p.second);
+        ext.tok = tokens[p.first];
+        cells.ext_set(p.second, ext);
+    }
+    edited(seq_id);
+    return true;
 }
 
 uint32_t llama_kv_cache::get_n_kv_rows(const llama_ubatch & ubatch) const {
@@ -3438,8 +3462,12 @@ bool llama_kv_cache_context::get_chat_rows(std::vector<int32_t> & rows) const {
     return !ubatches.empty() && kv->get_chat_rows(ubatches[i_cur], rows);
 }
 
-void llama_kv_cache_context::get_chat_tokens(const std::vector<int32_t> & rows, std::vector<llama_token> & tokens) const {
-    kv->get_chat_tokens(rows, tokens);
+void llama_kv_cache_context::get_tokens(llama_seq_id seq_id, bool use_rows, std::vector<llama_token> & tokens) const {
+    kv->get_tokens(seq_id, use_rows, tokens);
+}
+
+uint64_t llama_kv_cache_context::get_n_edits(llama_seq_id seq_id) const {
+    return kv->get_n_edits(seq_id);
 }
 
 bool llama_kv_cache_context::get_chats(bool use_rows, std::vector<llama_kv_chat> & res) const {

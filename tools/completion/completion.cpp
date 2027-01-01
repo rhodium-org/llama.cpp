@@ -221,6 +221,7 @@ int llama_completion(int argc, char ** argv) {
                 return 1;
             }
             session_tokens.resize(n_token_count_out);
+            llama_state_seq_set_tokens(ctx, 0, session_tokens.data(), session_tokens.size());
             LOG_INF("%s: loaded a session with prompt size of %d tokens\n", __func__, (int)session_tokens.size());
         }
     }

@@ -65,8 +65,14 @@ static void test_lists() {
     for (size_t i = 0; i < text.size(); ++i) { text[i] = (i*7919 + i/97)%100; }
     text[3000] = text[39900] = 5000; // two rare words that come up again in the last batch
     text[20000] = text[39990] = 5001;
+    llama_attn_words::chat chat;
+    for (llama_token t : text) { chat.add(t); }
     std::vector<int32_t> found;
-    llama_attn_read::find(text, B, 8, found);
+    const auto find = [&]() {
+        chat.find(B, F/W, (40000 - B - N)/W, 8, found);
+        for (auto & b : found) { b -= F/W; }
+    };
+    find();
     const int32_t b1 = (3000 - F)/W, b2 = (20000 - F)/W;
     assert(found.size() == 8 && std::is_sorted(found.begin(), found.end()) && std::count(found.begin(), found.end(), b1) == 1 && std::count(found.begin(), found.end(), b2) == 1);
     for (int s = 0; s < 200; ++s) {
@@ -75,8 +81,10 @@ static void test_lists() {
         for (size_t i = 1; i < c.size(); ++i) { assert(c[i] > c[i - 1]); }
         for (int32_t b : found) { const auto it = std::find(c.begin(), c.end(), (int32_t) (F + b*W)); assert(it != c.end() && lw[it - c.begin()] == 0.0f && it[W - 1] == F + b*W + W - 1); }
     }
+    chat = {};
     std::fill(text.end() - B, text.end(), 9999); // words that never came up
-    llama_attn_read::find(text, B, 8, found);
+    for (llama_token t : text) { chat.add(t); }
+    find();
     assert(found.empty());
     r.far = 0;
     r.choose(10000, B, 1, c, lw);
@@ -100,21 +108,22 @@ struct reader {
         if (ask && t->op == GGML_OP_FLASH_ATTN_EXT) { auto * r = (reader *) self; const int n = t->src[3]->ne[0]; r->n_seen = std::max(r->n_seen, n); r->n_least = std::min(r->n_least, n); }
         return !ask;
     }
-    reader(llama_model * m, int far, ggml_type type, bool unified = true, int n_chats = 1) : n_vocab(llama_vocab_n_tokens(llama_model_get_vocab(m))) {
+    reader(llama_model * m, int far, ggml_type type, bool unified = true, int n_chats = 1, float blocks = -1.0f) : n_vocab(llama_vocab_n_tokens(llama_model_get_vocab(m))) {
         auto p = llama_context_default_params();
         p.n_ctx = 12288*n_chats; p.n_batch = p.n_ubatch = 256; p.n_threads = p.n_threads_batch = 4; p.kv_unified = unified; p.n_seq_max = n_chats; p.type_k = p.type_v = type;
-        p.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED; p.read_far = far; p.cb_eval = watch; p.cb_eval_user_data = this;
+        p.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED; p.read_far = far; p.attn_blocks = blocks; p.cb_eval = watch; p.cb_eval_user_data = this;
         ctx = llama_init_from_model(m, p);
         assert(ctx);
     }
     ~reader() { llama_free(ctx); }
+    llama_token token(int j) const { return (7919*j + 13)%n_vocab; }
     // the tokens from..to, those from changed on are others; output: of the last one
     std::vector<float> read(int from, int to, bool output, int changed = 1 << 30) {
         llama_batch b = llama_batch_init(256, 0, 1);
         n_seen = 0;
         for (int a = from; a < to; a += 256) {
             b.n_tokens = std::min(256, to - a);
-            for (int i = 0; i < b.n_tokens; ++i) { const int j = a + i; b.token[i] = (7919*j + 13 + (j >= changed ? 77 : 0))%n_vocab; b.pos[i] = j; b.n_seq_id[i] = 1; b.seq_id[i][0] = 0; b.logits[i] = output && j == to - 1; }
+            for (int i = 0; i < b.n_tokens; ++i) { const int j = a + i; b.token[i] = token(j + (j >= changed ? 77 : 0)); b.pos[i] = j; b.n_seq_id[i] = 1; b.seq_id[i][0] = 0; b.logits[i] = output && j == to - 1; }
             n_least = 1 << 30;
             assert(llama_decode(ctx, b) == 0);
         }
@@ -169,6 +178,41 @@ static void test_model(llama_model * m, ggml_type type) {
     llama_memory_seq_rm(llama_get_memory(cut.ctx), 0, 7168, -1);
     cut.read(7168, N, false);
     assert(cut.state() == same.state());
+    // tl: verifies llama-fork/REQ-0029, llama-fork/TEST-0030
+    {
+        reader half(m, 1024, type), on(m, 1024, type), blind(m, 1024, type);
+        half.read(0, 7168, false);
+        const auto state = half.state();
+        std::vector<llama_token> tokens(7168);
+        for (int j = 0; j < 7168; ++j) { tokens[j] = half.token(j); }
+        for (reader * r : { &on, &blind }) { assert(llama_state_seq_set_data(r->ctx, state.data(), state.size(), 0) > 0); }
+        assert(llama_state_seq_set_tokens(on.ctx, 0, tokens.data(), tokens.size()) && !llama_state_seq_set_tokens(on.ctx, 1, tokens.data(), tokens.size()));
+        on.read(7168, N, false);
+        blind.read(7168, N, false);
+        assert(on.n_seen <= 5632 && on.state() == same.state() && blind.state() != same.state());
+    }
+    // both options in one context: the replies are those of a context that got what was read and only answers
+    // tl: verifies llama-fork/REQ-0030, llama-fork/TEST-0031
+    {
+        set_env("LLAMA_ATTN_BLOCKS_WORDS", "32");
+        reader both(m, 1024, type, true, 1, 0.25f), answers(m, -1, type, true, 1, 0.25f);
+        set_env("LLAMA_ATTN_BLOCKS_WORDS", "0");
+        reader chance(m, 1024, type, true, 1, 0.25f);
+        both.read(0, N, false);
+        chance.read(0, N, false);
+        const auto state = both.state();
+        assert(both.n_seen <= 5632 && state == same.state() && chance.state() == state);
+        std::vector<llama_token> tokens(N);
+        for (int j = 0; j < N; ++j) { tokens[j] = both.token(j); }
+        assert(llama_state_seq_set_data(answers.ctx, state.data(), state.size(), 0) > 0 && llama_state_seq_set_tokens(answers.ctx, 0, tokens.data(), N));
+        int n_other = 0;
+        for (int j = N; j < N + 20; ++j) {
+            const auto x = both.read(j, j + 1, true);
+            assert(x == answers.read(j, j + 1, true));
+            n_other += x != chance.read(j, j + 1, true);
+        }
+        assert(n_other > 10); // the words choose other blocks
+    }
     // tl: verifies llama-fork/REQ-0026, llama-fork/TEST-0027
     for (const char * layers : { "0-999", "0-0" }) {
         set_env("LLAMA_ATTN_READ_FULL", layers);

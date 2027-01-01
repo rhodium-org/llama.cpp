@@ -1,0 +1,22 @@
+uid: REQ-0029
+type: requirement
+status: proposed
+title: A restored chat still knows its words
+text: 'The state of a chat does not say which tokens it was made from. The programs
+  that restore one know them and give them back with one function: llama-completion
+  after --prompt-cache, the server after it loads a slot from a file or takes a prompt
+  out of its cache. States that were saved before still load, and where the tokens
+  stay unknown all far blocks are random.'
+rationale: 'Found by a review of the plan on 1 January 2027: without it, reading
+  on after --prompt-cache or a restored slot takes only random blocks, the weakest
+  of the rules that were tried, and nobody would notice. The tool that compares ways
+  of answering restores a state for every question, so words for replies could not
+  even have been tried.'
+normative: true
+links:
+- target: REQ-0027
+  type: derives_from
+  stamp: sha256:a80cef2b757abbd21aa7472ea659b30d93ff87faf8dfabd8f7718b2e74fdbe0f
+attrs:
+  priority: must
+  origin: ai

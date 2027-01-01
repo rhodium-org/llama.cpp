@@ -245,6 +245,9 @@ public:
     // for compatibility with speculative decoding, ctx shift
     const llama_tokens & get_tokens() const;
 
+    // after the state of these tokens was restored: tells the context what it was made from, see llama_state_seq_set_tokens
+    void give_to(llama_context * ctx, llama_seq_id seq_id) const;
+
     llama_tokens get_text_tokens() const;
 
     std::vector<char> serialize() const;

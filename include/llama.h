@@ -939,6 +939,14 @@ extern "C" {
                           size_t   size,
                     llama_seq_id   dest_seq_id);
 
+    // A state does not say which tokens it was made from. Options that look at the words of a chat, like read_far, need them back after it was
+    // restored: the token at position i is tokens[i]. Without this call they do without the words. false if there is no such chat [EXPERIMENTAL]
+    LLAMA_API bool llama_state_seq_set_tokens(
+            struct llama_context * ctx,
+                    llama_seq_id   seq_id,
+               const llama_token * tokens,
+                          size_t   n_tokens);
+
     LLAMA_API size_t llama_state_seq_save_file(
             struct llama_context * ctx,
                       const char * filepath,

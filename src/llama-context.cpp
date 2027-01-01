@@ -437,6 +437,12 @@ llama_context::llama_context(
         }
         attn_blocks = std::make_unique<llama_attn_blocks>();
         attn_blocks->share  = params.attn_blocks;
+        // tl: implements llama-fork/REQ-0030
+        const char * LLAMA_ATTN_BLOCKS_WORDS = getenv("LLAMA_ATTN_BLOCKS_WORDS");
+        if (LLAMA_ATTN_BLOCKS_WORDS && atoi(LLAMA_ATTN_BLOCKS_WORDS) > 0) {
+            attn_blocks->n_words = atoi(LLAMA_ATTN_BLOCKS_WORDS);
+            LLAMA_LOG_WARN("%s: replies also read up to %d blocks that hold their newest words (LLAMA_ATTN_BLOCKS_WORDS)\n", __func__, attn_blocks->n_words);
+        }
         cparams.attn_blocks = attn_blocks.get();
     }
 
@@ -2460,11 +2466,16 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
     }
 
     auto * attn_card = attn_blocks ? attn_blocks->card.get() : nullptr;
-    if (attn_card) {
-        if (attn_card->is_pending()) {
-            ggml_backend_sched_synchronize(sched.get());
+    if (attn_blocks) {
+        const auto * kv = dynamic_cast<const llama_kv_cache_context *>(mctx);
+        const bool use_rows = cparams.fused_kv_rows && cparams.kv_unified;
+        attn_blocks->look_up(kv, use_rows, ubatch.token);
+        if (attn_card) {
+            if (attn_card->is_pending()) {
+                ggml_backend_sched_synchronize(sched.get());
+            }
+            attn_card->prepare(kv, use_rows);
         }
-        attn_card->prepare(dynamic_cast<const llama_kv_cache_context *>(mctx), cparams.fused_kv_rows && cparams.kv_unified);
     }
 
     auto * res = get_gf_res_prev();
@@ -4972,6 +4983,12 @@ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * sr
     }
 }
 
+// tl: implements llama-fork/REQ-0029
+bool llama_context::state_seq_set_tokens(llama_seq_id seq_id, const llama_token * tokens, size_t n_tokens) {
+    auto * kv = dynamic_cast<llama_kv_cache *>(memory.get());
+    return kv && kv->seq_set_tokens(seq_id, tokens, n_tokens);
+}
+
 bool llama_context::state_load_file(const char * filepath, llama_token * tokens_out, size_t n_token_capacity, size_t * n_token_count_out) {
     llama_file file(filepath, "rb");
 
@@ -6131,6 +6148,10 @@ size_t llama_state_seq_get_size(llama_context * ctx, llama_seq_id seq_id) {
 
 size_t llama_state_seq_get_data(llama_context * ctx, uint8_t * dst, size_t size, llama_seq_id seq_id) {
     return llama_state_seq_get_data_ext(ctx, dst, size, seq_id, 0);
+}
+
+bool llama_state_seq_set_tokens(llama_context * ctx, llama_seq_id seq_id, const llama_token * tokens, size_t n_tokens) {
+    return ctx->state_seq_set_tokens(seq_id, tokens, n_tokens);
 }
 
 size_t llama_state_seq_set_data(llama_context * ctx, const uint8_t * src, size_t size, llama_seq_id seq_id) {

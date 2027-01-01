@@ -908,6 +908,7 @@ bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tok
         }
 
         prompt = std::move(it_best->prompt);
+        prompt.tokens.give_to(ctx_tgt, id_slot);
 
         states.erase(it_best);
 
