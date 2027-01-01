@@ -10,9 +10,19 @@ long prompt. This branch has ways to do both faster.
 | `--read-far N` | Reads a long prompt with a fixed amount of the past for each token | approximate | CPU, cards that take lists of rows |
 | `--attn-cut SHARE` | Scores every key, but reads only the values that matter | approximate | CPU |
 
-**Recommended: `--attn-blocks 0.25`.** Add `--read-far 4096` only when a long prompt takes too long to read: the replies then still keep the
-facts, but fewer of them say the same as after normal reading. Both are approximate; what that costs was judged on complete replies, see
-[Replies to long texts](#replies-to-long-texts). The cut is an older step on the way there.
+The approximate ways are off until asked for. With them the replies keep as many facts, but more of them say something else than the normal
+reply does. Over everything that was judged blind, in this engine and in a second one,
+[ferrous-llm](https://github.com/rhodium-org/llm-sampling-study/tree/ferrous-v1/engines/ferrous-llm):
+
+| | Replies in 100 that keep the meaning | The same with other rounding only | Judged |
+|---|---|---|---|
+| `--attn-blocks 0.25` | 54 | 61 | 144 replies |
+| `--read-far 4096` | 49 | 65 | 92 replies |
+| both | 46 | 65 | 92 replies |
+
+**So use them where time matters more than that:** `--attn-blocks 0.25` in long chats on a processor, and on a card from about 60000 tokens
+on, or from 30000 with an 8-bit memory; `--read-far 4096` when a long prompt takes too long to read. What was lost is in [Replies to long
+texts](#replies-to-long-texts). The cut is an older step on the way there.
 
 ## Guided blocks
 
@@ -83,8 +93,8 @@ number of threads, which changes only the rounding and still the wording of most
 | blocks, 12.5% | 93.3% | 50 | 1.44 | 14 | 0.62 | 22 | 0.58 |
 | 0.1% cut, sampled | 97.5% | 51 | 1.44 | 15 | 0.88 | 23 | 1.50 |
 
-So a quarter answers as well as other rounding does. An eighth is enough for questions about single facts, not for questions about a whole
-document.
+So in these chats a quarter answers as well as other rounding does; the small loss of meaning shows only over more replies. An eighth is
+enough for questions about single facts, not for questions about a whole document.
 
 ## Reading long prompts
 
@@ -128,10 +138,11 @@ enough was written down before: nine tenths of the points that other rounding ge
 | everything / `--attn-blocks 0.25` | 46, 10.5 | 106, 17 | 98.5, 14 |
 | `--read-far 4096` / `--attn-blocks 0.25` | 50, 9 | 101.5, 12.5 | 99, 10.5 |
 
-All three pass: the replies keep the facts. Whether they also say the same as the normal reply is a stricter question, and there
-`--read-far` does lose something. Over the twelve long texts 57% of the replies keep the meaning with other rounding, 52% with guided
-blocks, which can be chance (p 0.19), and 38% after `--read-far 4096`, alone or with guided blocks, which is more than chance (p 0.01 and
-0.02). Most of the others differ in some content and still answer in the same way; broken ones are 0.5 of 60 with other rounding and with
+All three pass: the replies keep the facts. Whether they also say the same as the normal reply is a stricter question, and there something
+is lost. Over the twelve long texts 57% of the replies keep the meaning with other rounding, 52% with guided blocks and 38% after
+`--read-far 4096`, alone or with guided blocks. The loss with `--read-far` is more than chance (p 0.01 and 0.02). The one with guided blocks
+could be chance in these texts (p 0.19), but over all 144 replies in two engines it probably is not: 8 in 100, 95% interval 1 to 14, p 0.04.
+Most of the others differ in some content and still answer in the same way; broken ones are 0.5 of 60 with other rounding and with
 `--read-far 4096`, 1 with guided blocks, 3.5 with both. At 120000 tokens this model is at its limit: rounding alone changes every second
 reply. What was misread stays in the memory for the rest of the chat.
 
