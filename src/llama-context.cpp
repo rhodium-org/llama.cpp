@@ -437,12 +437,6 @@ llama_context::llama_context(
         }
         attn_blocks = std::make_unique<llama_attn_blocks>();
         attn_blocks->share  = params.attn_blocks;
-        // tl: implements llama-fork/REQ-0030
-        const char * LLAMA_ATTN_BLOCKS_WORDS = getenv("LLAMA_ATTN_BLOCKS_WORDS");
-        if (LLAMA_ATTN_BLOCKS_WORDS && atoi(LLAMA_ATTN_BLOCKS_WORDS) > 0) {
-            attn_blocks->n_words = atoi(LLAMA_ATTN_BLOCKS_WORDS);
-            LLAMA_LOG_WARN("%s: replies also read up to %d blocks that hold their newest words (LLAMA_ATTN_BLOCKS_WORDS)\n", __func__, attn_blocks->n_words);
-        }
         cparams.attn_blocks = attn_blocks.get();
     }
 
@@ -2466,16 +2460,11 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
     }
 
     auto * attn_card = attn_blocks ? attn_blocks->card.get() : nullptr;
-    if (attn_blocks) {
-        const auto * kv = dynamic_cast<const llama_kv_cache_context *>(mctx);
-        const bool use_rows = cparams.fused_kv_rows && cparams.kv_unified;
-        attn_blocks->look_up(kv, use_rows, ubatch.token);
-        if (attn_card) {
-            if (attn_card->is_pending()) {
-                ggml_backend_sched_synchronize(sched.get());
-            }
-            attn_card->prepare(kv, use_rows);
+    if (attn_card) {
+        if (attn_card->is_pending()) {
+            ggml_backend_sched_synchronize(sched.get());
         }
+        attn_card->prepare(dynamic_cast<const llama_kv_cache_context *>(mctx), cparams.fused_kv_rows && cparams.kv_unified);
     }
 
     auto * res = get_gf_res_prev();

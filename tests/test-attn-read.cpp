@@ -192,26 +192,12 @@ static void test_model(llama_model * m, ggml_type type) {
         assert(on.n_seen <= 5632 && on.state() == same.state() && blind.state() != same.state());
     }
     // both options in one context: the replies are those of a context that got what was read and only answers
-    // tl: verifies llama-fork/REQ-0030, llama-fork/TEST-0031
     {
-        set_env("LLAMA_ATTN_BLOCKS_WORDS", "32");
         reader both(m, 1024, type, true, 1, 0.25f), answers(m, -1, type, true, 1, 0.25f);
-        set_env("LLAMA_ATTN_BLOCKS_WORDS", "0");
-        reader chance(m, 1024, type, true, 1, 0.25f);
         both.read(0, N, false);
-        chance.read(0, N, false);
         const auto state = both.state();
-        assert(both.n_seen <= 5632 && state == same.state() && chance.state() == state);
-        std::vector<llama_token> tokens(N);
-        for (int j = 0; j < N; ++j) { tokens[j] = both.token(j); }
-        assert(llama_state_seq_set_data(answers.ctx, state.data(), state.size(), 0) > 0 && llama_state_seq_set_tokens(answers.ctx, 0, tokens.data(), N));
-        int n_other = 0;
-        for (int j = N; j < N + 20; ++j) {
-            const auto x = both.read(j, j + 1, true);
-            assert(x == answers.read(j, j + 1, true));
-            n_other += x != chance.read(j, j + 1, true);
-        }
-        assert(n_other > 10); // the words choose other blocks
+        assert(both.n_seen <= 5632 && state == same.state() && llama_state_seq_set_data(answers.ctx, state.data(), state.size(), 0) > 0);
+        for (int j = N; j < N + 20; ++j) { assert(both.read(j, j + 1, true) == answers.read(j, j + 1, true)); }
     }
     // tl: verifies llama-fork/REQ-0026, llama-fork/TEST-0027
     for (const char * layers : { "0-999", "0-0" }) {

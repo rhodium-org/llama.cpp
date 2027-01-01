@@ -4,9 +4,11 @@ status: proposed
 title: Reading on after a restore gives the state of reading without one
 text: 'test-attn-read: half a text is read, its state is restored in another context
   and read on with far tokens. With the tokens given back the state is the same as
-  without the restore; without them it differs. server_read_check.py of the study:
-  after a slot was saved and restored, a long second message gets the same reply
-  as without that.'
+  without the restore; without them it differs. A context that reads with far tokens
+  and answers with guided blocks gives the replies of one that only got what was
+  read. server_read_check.py of the study: after a slot was saved, erased and restored,
+  or put aside by the server, a long second message gets the same reply with the
+  same probabilities, and every batch with lists gets half of its far tokens by words.'
 normative: false
 links:
 - target: REQ-0029

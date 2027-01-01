@@ -1,6 +1,6 @@
 uid: TEST-0031
 type: test
-status: proposed
+status: deleted
 title: A rare word in the newest tokens brings back its block
 text: 'test-attn-blocks: the block that holds a rare word of the newest tokens is
   among the blocks chosen, with the one after it, whatever its attention; no more
@@ -17,3 +17,9 @@ links:
 attrs:
   method: automated
   origin: ai
+deleted:
+  date: '2027-01-01'
+  reason: Its requirement was tried and dropped, see REQ-0030
+  fingerprint: sha256:05e851908e8ed866a57a95e525fa74d634d5449881dd74353b327791ebc8cb22
+  from: proposed
+  outright: true

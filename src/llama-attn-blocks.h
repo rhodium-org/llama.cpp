@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ggml.h"
-#include "llama-attn-words.h"
 
 #include <cstdint>
 #include <map>
@@ -26,18 +25,6 @@ struct llama_attn_blocks {
 
     float share = -1.0f; // of the cells to read, 0..1, negative = off
 
-    // blocks that are read for certain because they hold the rarest of the newest N_NEW words of the chat, each with the block after it. They
-    // take a quarter of the share at most. 0 = none. For experiments, see LLAMA_ATTN_BLOCKS_WORDS
-    int32_t n_words = 0;
-    static constexpr int64_t N_NEW = 128;
-    int64_t most_words(int64_t n_cells) const; // a quarter of the share, two blocks each
-
-    // before every step: finds these blocks for its chats, tokens: the new one of every chat
-    void look_up(const llama_kv_cache_context * kv, bool use_rows, const llama_token * tokens) const;
-
-    // of a chat of this step, nullptr = none
-    const std::vector<int32_t> * get_led(size_t chat) const { return chat < led.size() ? &led[chat] : nullptr; }
-
     // for keys and values on the CPU. nullptr if this attention is not covered, the arguments are those of ggml_flash_attn_ext and ggml_flash_attn_ext_rows
     ggml_tensor * build(ggml_context * ctx, ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * mask, ggml_tensor * kv_rows, float scale, int il) const;
 
@@ -50,11 +37,11 @@ struct llama_attn_blocks {
     static int64_t n_old(int64_t n_cells);
 
     // which blocks to read of n_cells cells. held: the largest share of a head's attention that each of the n_old old blocks held
-    // lately, n_old = 0 to read everything. led: blocks that are read for certain whatever they held
-    void choose(const float * held, int64_t n_old, int64_t n_cells, uint32_t seed, std::vector<pick> & out, const std::vector<int32_t> * led = nullptr) const;
+    // lately, n_old = 0 to read everything
+    void choose(const float * held, int64_t n_old, int64_t n_cells, uint32_t seed, std::vector<pick> & out) const;
 
-    // for the statistics: what one layer read for one chat, in blocks of all key heads, how many of them because of words, and where
-    static void count(const char * device, int64_t n_read, int64_t n_all, int64_t n_led);
+    // for the statistics: what one layer read for one chat, in blocks of all key heads, and where
+    static void count(const char * device, int64_t n_read, int64_t n_all);
     static void count_step(int64_t t_us, bool new_shape); // choosing for a card, all layers of a step
 
     // for keys and values on a graphics card, nullptr = there are none
@@ -86,6 +73,4 @@ struct llama_attn_blocks {
 private:
     mutable bool warned = false;
     mutable std::map<int, layer> layers; // has to live as long as the graphs
-    mutable llama_attn_words index;
-    mutable std::vector<std::vector<int32_t>> led; // [chat of this step] in order
 };

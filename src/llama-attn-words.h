@@ -10,7 +10,7 @@
 class llama_kv_cache_context;
 
 // Where the words of a chat were said: for every token the blocks of neighbouring cells that hold it. A name that comes up again leads back to
-// what was said about it, while a long prompt is read (see llama_attn_read) and while a reply is written (see llama_attn_blocks)
+// what was said about it while a long prompt is read, see llama_attn_read
 struct llama_attn_words {
     static constexpr int64_t W = 32; // cells per block
 

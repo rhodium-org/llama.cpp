@@ -15,7 +15,7 @@ void llama_attn_words::chat::add(llama_token token) {
     if (blocks.empty() || blocks.back() != b) { blocks.push_back(b); }
 }
 
-// tl: implements llama-fork/REQ-0027, llama-fork/REQ-0030
+// tl: implements llama-fork/REQ-0027
 void llama_attn_words::chat::find(int64_t n_new, int64_t from, int64_t to, int64_t n, std::vector<int32_t> & blocks) const {
     blocks.clear();
     if (n <= 0 || to <= from) { return; }

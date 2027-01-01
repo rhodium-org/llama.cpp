@@ -1,6 +1,6 @@
 uid: REQ-0030
 type: requirement
-status: proposed
+status: deleted
 title: Lead a reply to where its newest words were mentioned before, for experiments
 text: While a reply is written with guided blocks, an environment variable gives
   a number of blocks that are read for certain because they hold the rarest of the
@@ -21,3 +21,11 @@ links:
 attrs:
   priority: should
   origin: ai
+deleted:
+  date: '2027-01-01'
+  reason: 'Built, tried and dropped on 1 January 2027: the words found the places,
+    but the replies did not get lost facts back and followed the normal attention
+    no better (evidence REQ-0026)'
+  fingerprint: sha256:2513cbc491ecc614a3b6eb43f00e9feeba3c07096496664d47fd0285562976ab
+  from: proposed
+  outright: true

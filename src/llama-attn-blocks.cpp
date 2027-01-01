@@ -3,7 +3,6 @@
 #include "llama-attn-blocks-card.h"
 #include "llama-attn-cut.h"
 #include "llama-impl.h"
-#include "llama-kv-cache.h"
 
 #include <algorithm>
 #include <atomic>
@@ -35,13 +34,13 @@ static constexpr float   KEEP     = llama_attn_blocks::KEEP;
 // share of the cells that were read, printed at exit with LLAMA_ATTN_BLOCKS_STATS
 // tl: implements llama-fork/REQ-0020
 static struct attn_blocks_stats {
-    std::atomic<int64_t> n_read{0}, n_all{0}, n_led{0}, n_full{0}, n_op{0}, n_step{0}, n_shape{0}, t_us{0};
+    std::atomic<int64_t> n_read{0}, n_all{0}, n_full{0}, n_op{0}, n_step{0}, n_shape{0}, t_us{0};
     std::mutex mutex;
     std::map<std::string, int64_t> where; // device, how often
     const bool on = std::getenv("LLAMA_ATTN_BLOCKS_STATS") != nullptr;
     ~attn_blocks_stats() {
         if (!on || n_op == 0) { return; }
-        fprintf(stderr, "ATTN_BLOCKS read %.4f of the cells, %.4f because of words, %lld of %lld in full, on", (double) n_read/n_all, (double) n_led/n_all, (long long) n_full, (long long) n_op);
+        fprintf(stderr, "ATTN_BLOCKS read %.4f of the cells, %lld of %lld in full, on", (double) n_read/n_all, (long long) n_full, (long long) n_op);
         for (const auto & w : where) { fprintf(stderr, " %s", w.first.c_str()); }
         fprintf(stderr, "\n");
         if (n_step > 0) { fprintf(stderr, "ATTN_BLOCKS choosing for the card took %.3f ms per token, %lld of %lld needed a new graph\n", 1e-3*t_us/n_step, (long long) n_shape, (long long) n_step); }
@@ -54,10 +53,9 @@ void llama_attn_blocks::count_step(int64_t t_us, bool new_shape) {
     stats.n_shape += new_shape;
 }
 
-void llama_attn_blocks::count(const char * device, int64_t n_read, int64_t n_all, int64_t n_led) {
+void llama_attn_blocks::count(const char * device, int64_t n_read, int64_t n_all) {
     stats.n_read += n_read;
     stats.n_all  += n_all;
-    stats.n_led  += n_read < n_all ? n_led : 0;
     stats.n_full += n_read == n_all;
     stats.n_op++;
     if (stats.on) {
@@ -168,7 +166,7 @@ void llama_attn_blocks::draw(const std::vector<float> & u, double want, uint32_t
 int64_t llama_attn_blocks::n_old(int64_t n_cells) { return std::max<int64_t>(0, (n_cells - N_NEWEST)/W); }
 
 // tl: implements llama-fork/REQ-0008, llama-fork/REQ-0009, llama-fork/REQ-0022
-void llama_attn_blocks::choose(const float * held, int64_t n_old, int64_t n_cells, uint32_t seed, std::vector<pick> & out, const std::vector<int32_t> * led) const {
+void llama_attn_blocks::choose(const float * held, int64_t n_old, int64_t n_cells, uint32_t seed, std::vector<pick> & out) const {
     const int64_t n_all = (n_cells + W - 1)/W;
     out.clear();
     if (n_old > 0) {
@@ -193,37 +191,12 @@ void llama_attn_blocks::choose(const float * held, int64_t n_old, int64_t n_cell
             const float h = held[b] > held[b - 1] ? held[b] : held[b - 1];
             x[b] = h >= SURE ? CERTAIN : h + floor;
         }
-        if (led) { for (int32_t i : *led) { if (i > 0 && i < n_old) { x[i] = CERTAIN; } } }
         float sum;
         int64_t n_sure;
         tally(x, n_old, CERTAIN, sum, n_sure);
         draw_blocks(x, n_old, std::max(want, n_sure + 1.0), CERTAIN, seed, out);
     }
     for (int64_t b = n_old; b < n_all; ++b) { out.push_back({ (int32_t) b, 1.0f }); }
-}
-
-int64_t llama_attn_blocks::most_words(int64_t n_cells) const { return std::min<int64_t>(n_words, (int64_t) (share*n_cells/W/8)); }
-
-// tl: implements llama-fork/REQ-0030
-void llama_attn_blocks::look_up(const llama_kv_cache_context * kv, bool use_rows, const llama_token * tokens) const {
-    led.clear();
-    std::vector<llama_kv_chat> now;
-    if (n_words <= 0 || share >= 1.0f || !kv || !kv->get_chats(use_rows, now)) { return; }
-    static_assert(llama_attn_words::W == W, "other blocks");
-    const int64_t t_start = ggml_time_us();
-    use_rows = use_rows && kv->get_n_kv_rows() > 0;
-    led.resize(now.size());
-    std::vector<int32_t> found;
-    for (size_t i = 0; i < now.size(); ++i) {
-        const auto & n = now[i];
-        const int64_t old = n_old(n.n_cells);
-        index.follow(kv, use_rows, n.seq_id, n.n_cells, n.n_edits, tokens ? tokens + i : nullptr, 1).find(N_NEW, 1, old, most_words(n.n_cells), found);
-        for (int32_t b : found) {
-            if (led[i].empty() || led[i].back() < b) { led[i].push_back(b); }
-            if (b + 1 < old) { led[i].push_back(b + 1); }
-        }
-    }
-    stats.t_us += ggml_time_us() - t_start; // part of choosing
 }
 
 // one op as seen by the kernels
@@ -459,7 +432,6 @@ static int64_t n_blocks(int64_t n) { return (n + W - 1)/W; }
 // taken: the memories of the other chats of this step
 // tl: implements llama-fork/REQ-0007, llama-fork/REQ-0008, llama-fork/REQ-0021
 static void choose(const llama_attn_blocks::layer & l, const float * q, int64_t dk, int64_t n_head, int64_t n_kv_head, const cells & c, const std::vector<llama_attn_blocks::plan> & taken, size_t n_taken, llama_attn_blocks::plan & res) {
-    // n_taken is also the number of this chat in the step
     const int64_t g = n_head/n_kv_head, n_old = llama_attn_blocks::n_old(c.n_vis);
     res.known = -1;
     for (size_t i = 0; i < l.chats.size() && res.known < 0; ++i) {
@@ -482,7 +454,7 @@ static void choose(const llama_attn_blocks::layer & l, const float * q, int64_t 
             }
             memcpy(&seed, q + kv*g*dk, 4);
         }
-        l.self->choose(u.data(), u.size(), c.n_vis, seed + (uint32_t) kv, res.picks[kv], l.self->get_led(n_taken));
+        l.self->choose(u.data(), u.size(), c.n_vis, seed + (uint32_t) kv, res.picks[kv]);
     }
 }
 
@@ -503,8 +475,7 @@ static void op_read(ggml_tensor * dst, int ith, int nth, void * userdata) {
             const int64_t n_all = (c.n_vis + W - 1)/W*n_kv_head;
             int64_t n_read = 0;
             for (auto & p : plans[i].picks) { n_read += p.size(); }
-            const auto * led = l.self->get_led(i);
-            llama_attn_blocks::count("CPU", n_read, n_all, led ? led->size()*n_kv_head : 0);
+            llama_attn_blocks::count("CPU", n_read, n_all);
         }
     }
     if (ith == 0) { l.plans = plans; } // read by the next op

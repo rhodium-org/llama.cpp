@@ -259,14 +259,6 @@ struct session {
 enum chats { ONE = 1, TURNS = 2, TOGETHER = 3 };
 static const char * chats_name[] = { "", "one chat", "two in turns", "two together" };
 
-static void set_env(const char * name, const char * value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
-}
-
 static std::vector<float> run(llama_model * model, float share, bool unified, ggml_type tk, ggml_type tv, chats how, bool watched = true) {
     session s(model, share, unified, tk, tv, watched);
     const int n_chats = how == ONE ? 1 : 2, n_prompt = 700, n_gen = 20;
@@ -376,12 +368,6 @@ int main(int argc, char ** argv) {
                     assert(nmse(a, ref) < 1e-6);
                     assert(nmse(b, ref) > 1e-9 && nmse(b, ref) < 0.1); // a memory that got lost would read everything and differ in nothing
                     assert(c == d);                                     // the same choice and the same bits in every run
-                    // the newest words choose other blocks, and the same ones again
-                    // tl: verifies llama-fork/REQ-0030, llama-fork/TEST-0031
-                    set_env("LLAMA_ATTN_BLOCKS_WORDS", "8");
-                    const auto e = run(model, 0.5f, unified, type, type, how, false), f = run(model, 0.5f, unified, type, type, how, false);
-                    set_env("LLAMA_ATTN_BLOCKS_WORDS", "0");
-                    assert(e != c && e == f && nmse(e, ref) > 1e-9 && nmse(e, ref) < 0.1);
                 }
             }
         }

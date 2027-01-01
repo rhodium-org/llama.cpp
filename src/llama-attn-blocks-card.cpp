@@ -140,7 +140,7 @@ void llama_attn_blocks_card::prepare(const llama_kv_cache_context * kv, bool use
         if ((int64_t) l.mem->size() < n_all) { l.mem->resize(n_all + 32, 0.0f); }
         // changes with the token, a repeated run draws the same
         const uint32_t seed = (uint32_t) n.pos*0x9E3779B1u + (uint32_t) l.head*0x85EBCA6Bu + (uint32_t) n.seq_id*0xC2B2AE35u;
-        rules.choose(l.mem->data(), some ? n_old : 0, n.n_cells, seed, picks[i], rules.get_led(l.chat));
+        rules.choose(l.mem->data(), some ? n_old : 0, n.n_cells, seed, picks[i]);
     });
 
     // keep the length while it fits, a new one means a new graph. Lists that are much too long leave the kernels idle
@@ -178,8 +178,7 @@ void llama_attn_blocks_card::prepare(const llama_kv_cache_context * kv, bool use
     for (size_t i = 0; i < lists.size(); i += n_head_kv) {
         int64_t n_read = 0;
         for (int64_t h = 0; h < n_head_kv; ++h) { n_read += picks[i + h].size(); }
-        const auto * led = rules.get_led(lists[i].chat);
-        llama_attn_blocks::count(ggml_backend_name(groups[lists[i].group].backend), n_read, (now[lists[i].chat].n_cells + W - 1)/W*n_head_kv, led ? led->size()*n_head_kv : 0);
+        llama_attn_blocks::count(ggml_backend_name(groups[lists[i].group].backend), n_read, (now[lists[i].chat].n_cells + W - 1)/W*n_head_kv);
     }
     llama_attn_blocks::count_step(ggml_time_us() - t_start, !keep);
 }
