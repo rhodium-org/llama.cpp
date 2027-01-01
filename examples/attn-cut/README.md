@@ -10,9 +10,9 @@ long prompt. This branch has ways to do both faster.
 | `--read-far N` | Reads a long prompt with a fixed amount of the past for each token | approximate | CPU, cards that take lists of rows |
 | `--attn-cut SHARE` | Scores every key, but reads only the values that matter | approximate | CPU |
 
-**Recommended: `--attn-blocks 0.25`,** and `--read-far 4096` when a long prompt takes too long to read, each alone or both at once. Both are
-approximate; what that costs was judged on complete replies, see [Replies to long texts](#replies-to-long-texts). The cut is an older step on the
-way there.
+**Recommended: `--attn-blocks 0.25`.** Add `--read-far 4096` only when a long prompt takes too long to read: the replies then still keep the
+facts, but fewer of them say the same as after normal reading. Both are approximate; what that costs was judged on complete replies, see
+[Replies to long texts](#replies-to-long-texts). The cut is an older step on the way there.
 
 ## Guided blocks
 
@@ -128,8 +128,12 @@ enough was written down before: nine tenths of the points that other rounding ge
 | everything / `--attn-blocks 0.25` | 46, 10.5 | 106, 17 | 98.5, 14 |
 | `--read-far 4096` / `--attn-blocks 0.25` | 50, 9 | 101.5, 12.5 | 99, 10.5 |
 
-So the replies keep the facts, though they drift from the normal ones more often than rounding makes them. At 120000 tokens this model is at its
-limit: rounding alone changes every second reply. What was misread stays in the memory for the rest of the chat.
+All three pass: the replies keep the facts. Whether they also say the same as the normal reply is a stricter question, and there
+`--read-far` does lose something. Over the twelve long texts 57% of the replies keep the meaning with other rounding, 52% with guided
+blocks, which can be chance (p 0.19), and 38% after `--read-far 4096`, alone or with guided blocks, which is more than chance (p 0.01 and
+0.02). Most of the others differ in some content and still answer in the same way; broken ones are 0.5 of 60 with other rounding and with
+`--read-far 4096`, 1 with guided blocks, 3.5 with both. At 120000 tokens this model is at its limit: rounding alone changes every second
+reply. What was misread stays in the memory for the rest of the chat.
 
 **Both at once are weaker at one thing:** a question that collects statements about something from all over a long text. There both together got 34
 of 48 points, each alone 39 and 40, other rounding 40. Letting the newest words of the chat lead the reply to such places was tried and did not help.
