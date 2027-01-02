@@ -15,6 +15,7 @@
 #include "llama-kv-cache-dsa.h"
 #include "llama-kv-cache-dsa-iswa.h"
 #include "llama-memory.h"
+#include "llama-memory-hybrid.h"
 #include "llama-mmap.h"
 #include "llama-model.h"
 #include "llama-moe-cache.h"
@@ -631,7 +632,10 @@ llama_context::llama_context(
             std::vector<int64_t> n_head_kv(cards.size());
             bool any = false;
             for (size_t il = 0; il < cards.size(); ++il) {
-                ggml_backend_dev_t dev = model.dev_layer(il);
+                // not the recurrent layers of a hybrid model, which can have key heads on paper, and an MTP context holds none of these layers
+                // tl: implements llama-fork/REQ-0031
+                const bool looks_back = !hparams.is_recr(il) && hparams.n_head_kv(il) > 0 && cparams.ctx_type != LLAMA_CONTEXT_TYPE_MTP;
+                ggml_backend_dev_t dev = looks_back ? model.dev_layer(il) : nullptr;
                 if (dev && strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev)), "CUDA") == 0) {
                     cards[il] = backend_from_dev(dev);
                     any = any || cards[il];
@@ -764,6 +768,14 @@ llama_context::llama_context(
         if (!cparams.flash_attn) {
             if (ggml_is_quantized(params.type_v)) {
                 throw std::runtime_error("quantized V cache was requested, but this requires Flash Attention");
+            }
+        }
+
+        // tl: implements llama-fork/REQ-0020, llama-fork/REQ-0031
+        if (attn_blocks && attn_blocks->card) {
+            const bool covered = dynamic_cast<const llama_kv_cache *>(memory.get()) || dynamic_cast<const llama_memory_hybrid *>(memory.get());
+            if (!covered || hparams.n_swa != 0) {
+                LLAMA_LOG_WARN("%s: attention blocks are not used on a card, they do not cover the memory of this model\n", __func__);
             }
         }
 
@@ -2464,7 +2476,9 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
         if (attn_card->is_pending()) {
             ggml_backend_sched_synchronize(sched.get());
         }
-        attn_card->prepare(dynamic_cast<const llama_kv_cache_context *>(mctx), cparams.fused_kv_rows && cparams.kv_unified);
+        // tl: implements llama-fork/REQ-0031
+        const auto * hybrid = dynamic_cast<const llama_memory_hybrid_context *>(mctx);
+        attn_card->prepare(hybrid ? hybrid->get_attn() : dynamic_cast<const llama_kv_cache_context *>(mctx), cparams.fused_kv_rows && cparams.kv_unified);
     }
 
     auto * res = get_gf_res_prev();

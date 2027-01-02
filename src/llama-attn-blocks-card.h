@@ -14,7 +14,7 @@ class llama_kv_cache_context;
 // log(1/probability). The kernels also report where the attention went. Blocks are chosen here, once per token for all layers, and
 // what is remembered comes back with the logits, so nothing crosses the bus for single layers.
 struct llama_attn_blocks_card {
-    // backends: of the layers whose keys and values are on a card this works on, nullptr for the others. n_threads: for choosing
+    // backends: of the layers whose keys and values are on a card this works on, nullptr for the others and for layers without keys and values. n_threads: for choosing
     llama_attn_blocks_card(const llama_attn_blocks & rules, std::vector<ggml_backend_t> backends, std::vector<int64_t> n_head_kv, int n_threads);
     ~llama_attn_blocks_card();
 

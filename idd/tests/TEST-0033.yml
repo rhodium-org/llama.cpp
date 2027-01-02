@@ -1,0 +1,15 @@
+uid: TEST-0033
+type: test
+status: proposed
+title: Hybrid models on a processor
+text: tests/test-attn-options.cpp with the same tiny model. Blocks are used in every
+  layer that looks back and in no other, and a share of 1 gives the normal attention
+  up to rounding.
+normative: false
+links:
+- target: REQ-0031
+  type: verifies
+  stamp: sha256:494f46f1202df85b73d694115b5eca169399956a2cbc22c2225ffb412a1b3b09
+attrs:
+  method: automated
+  origin: ai

@@ -235,25 +235,25 @@ if (GGML_CPU AND (NOT WIN32 OR NOT BUILD_SHARED_LIBS))
     llama_build_and_test(test-ffn-coarse.cpp  LABEL behavior  LINK llama ggml)
     llama_build_and_test(test-attn-blocks.cpp LABEL behavior  LINK llama ggml)
     llama_build_and_test(test-attn-cut.cpp    LABEL behavior  LINK llama ggml)
-    # the attention options through whole models: every head with its own keys (llama) and all heads on one (qwen3)
+    # the attention options through whole models: every head with its own keys (llama), all heads on one (qwen3), recurrent layers in between (qwen35)
     llama_build(test-attn-options.cpp)
     set(ATTN_MODEL_DIR "${CMAKE_CURRENT_BINARY_DIR}/test-models-attn")
     file(MAKE_DIRECTORY "${ATTN_MODEL_DIR}")
     llama_test(test-llama-archs NAME test-generate-attn-models LABEL "behavior"
-        ARGS -a "^(llama|qwen3|gemma3)$" -s 1 -o "${ATTN_MODEL_DIR}")
+        ARGS -a "^(llama|qwen3|gemma3|qwen35)$" -s 1 -o "${ATTN_MODEL_DIR}")
     set_tests_properties(test-generate-attn-models PROPERTIES FIXTURES_SETUP attn-models)
     llama_test(test-attn-options LABEL "behavior"
-        ARGS "${ATTN_MODEL_DIR}/llama-dense.gguf" "${ATTN_MODEL_DIR}/qwen3-dense.gguf")
+        ARGS "${ATTN_MODEL_DIR}/llama-dense.gguf" "${ATTN_MODEL_DIR}/qwen3-dense.gguf" "${ATTN_MODEL_DIR}/qwen35-dense.gguf")
     set_tests_properties(test-attn-options PROPERTIES FIXTURES_REQUIRED attn-models)
     # long prompts read with a fixed amount of the past
     llama_build(test-attn-read.cpp)
     llama_test(test-attn-read LABEL "behavior"
         ARGS "${ATTN_MODEL_DIR}/llama-dense.gguf" "${ATTN_MODEL_DIR}/qwen3-dense.gguf")
     set_tests_properties(test-attn-read PROPERTIES FIXTURES_REQUIRED attn-models)
-    # guided blocks on an NVIDIA card, also with a sliding window (gemma3), which they do not cover; says SKIPPED without a card
+    # guided blocks on an NVIDIA card, also in a model with recurrent layers (qwen35) and with a sliding window (gemma3), which they do not cover; says SKIPPED without a card
     llama_build(test-attn-blocks-cuda.cpp)
     llama_test(test-attn-blocks-cuda LABEL "behavior backend"
-        ARGS "${ATTN_MODEL_DIR}/llama-dense.gguf" "${ATTN_MODEL_DIR}/qwen3-dense.gguf" "${ATTN_MODEL_DIR}/gemma3-dense.gguf")
+        ARGS "${ATTN_MODEL_DIR}/llama-dense.gguf" "${ATTN_MODEL_DIR}/qwen3-dense.gguf" "${ATTN_MODEL_DIR}/qwen35-dense.gguf" "${ATTN_MODEL_DIR}/gemma3-dense.gguf")
     set_tests_properties(test-attn-blocks-cuda PROPERTIES FIXTURES_REQUIRED attn-models)
     llama_build(test-fp8.cpp)
     set(FP8_MODEL_DIR "${CMAKE_CURRENT_BINARY_DIR}/test-models-fp8")

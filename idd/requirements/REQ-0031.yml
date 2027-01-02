@@ -1,0 +1,23 @@
+uid: REQ-0031
+type: requirement
+status: proposed
+title: Guided blocks on a card for models that mix in recurrent layers
+text: On a card, guided blocks also work on hybrid models, in which only some layers
+  look back at the chat, such as Qwen3.8. Every layer that looks back reads blocks
+  by the same rules. Recurrent layers are not counted, not reported on and not changed.
+  A share of 1 differs from the normal attention by rounding only.
+rationale: Asked for by the owner on 2 January 2027, with Qwen3.8-27B as the first
+  model. Most current models mix in recurrent layers or sliding windows, and on a
+  card both kept the normal attention, for windows without a word in the log. Sliding
+  windows stay uncovered and now say so.
+normative: true
+links:
+- target: REQ-0022
+  type: derives_from
+  stamp: sha256:7d10890c9fcbc80085212edf5c5732209a4c55fc8165f49b155166ba2e07a284
+- target: REQ-0021
+  type: derives_from
+  stamp: sha256:caf13b54f73146f7f4471f0706e74c8dd31ebd11103370ddb221c7eb00f9410a
+attrs:
+  priority: must
+  origin: hybrid

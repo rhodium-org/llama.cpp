@@ -72,7 +72,7 @@ static double nmse(const std::vector<float> & a, const std::vector<float> & b) {
     return x/y;
 }
 
-// tl: verifies llama-fork/REQ-0001, llama-fork/REQ-0002, llama-fork/REQ-0003, llama-fork/REQ-0006, llama-fork/REQ-0010, llama-fork/REQ-0020, llama-fork/REQ-0021, llama-fork/TEST-0018, llama-fork/TEST-0019
+// tl: verifies llama-fork/REQ-0001, llama-fork/REQ-0002, llama-fork/REQ-0003, llama-fork/REQ-0006, llama-fork/REQ-0010, llama-fork/REQ-0020, llama-fork/REQ-0021, llama-fork/REQ-0031, llama-fork/TEST-0018, llama-fork/TEST-0019, llama-fork/TEST-0033
 int main(int argc, char ** argv) {
     if (argc < 2) { fprintf(stderr, "usage: %s model.gguf...\n", argv[0]); return 1; }
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -95,7 +95,8 @@ int main(int argc, char ** argv) {
         llama_model * model = llama_model_load_from_file(argv[i], mp);
         assert(model);
         printf("%s: %d heads on %d\n", argv[i], llama_model_n_head(model), llama_model_n_head_kv(model));
-        const int n_layer = llama_model_n_layer(model);
+        // every other layer of the tiny hybrid models is recurrent and does not look back
+        const int n_attn = llama_model_n_layer(model)/(llama_model_is_hybrid(model) ? 2 : 1);
         n_warned = 0;
         for (ggml_type type : { GGML_TYPE_F16, GGML_TYPE_Q8_0 }) {
             for (bool unified : { false, true }) {
@@ -107,7 +108,7 @@ int main(int argc, char ** argv) {
                         const auto   a = run(model, c, unified, type, how);
                         const double e = nmse(a, ref);
                         printf("  %-13s %-4s %s cache, %-12s: used %4d times, difference %.1e\n", c.name, ggml_type_name(type), unified ? "unified " : "separate", chats_name[how], n_ops, e);
-                        assert(n_ops == 20*n_layer*(how == TURNS ? 2 : 1));
+                        assert(n_ops == 20*n_attn*(how == TURNS ? 2 : 1));
                         assert(n_warned == 0);
                         // the normal attention rounds the query to 8 bits with a Q8_0 memory
                         if (c.exact) { assert(e < (type == GGML_TYPE_F16 ? 1e-6 : 1e-2)); }

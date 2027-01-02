@@ -170,7 +170,7 @@ static void test_kernels(ggml_backend_t card, ggml_backend_t cpu) {
     std::mt19937 rng(7);
     double worst_out[2] = {}, worst_share[2] = {}; // F16, Q8_0
     int n = 0;
-    for (const shape s : { shape{ 128, 6, 2, 1 }, shape{ 128, 6, 2, 3 }, shape{ 128, 1, 4, 2 }, shape{ 128, 2, 4, 1 }, shape{ 128, 3, 2, 1 }, shape{ 128, 4, 8, 1 }, shape{ 128, 8, 1, 2 }, shape{ 128, 12, 1, 1 }, shape{ 64, 7, 2, 1 }, shape{ 64, 1, 3, 1 }, shape{ 256, 4, 1, 2 } }) {
+    for (const shape s : { shape{ 128, 6, 2, 1 }, shape{ 128, 6, 2, 3 }, shape{ 128, 1, 4, 2 }, shape{ 128, 2, 4, 1 }, shape{ 128, 3, 2, 1 }, shape{ 128, 4, 8, 1 }, shape{ 128, 8, 1, 2 }, shape{ 128, 12, 1, 1 }, shape{ 64, 7, 2, 1 }, shape{ 64, 1, 3, 1 }, shape{ 256, 4, 1, 2 }, shape{ 256, 4, 4, 2 }, shape{ 256, 6, 4, 1 } }) {
         for (ggml_type type : { GGML_TYPE_F16, GGML_TYPE_Q8_0 }) {
             for (bool lists : { true, false }) {
                 for (bool all : { false, true }) {
@@ -276,17 +276,27 @@ static std::vector<float> run(llama_model * model, float share, bool unified, gg
     return res;
 }
 
-// tl: verifies llama-fork/REQ-0010, llama-fork/REQ-0021, llama-fork/REQ-0022, llama-fork/TEST-0021
+// tl: verifies llama-fork/REQ-0010, llama-fork/REQ-0021, llama-fork/REQ-0022, llama-fork/REQ-0031, llama-fork/TEST-0021, llama-fork/TEST-0032
 static void test_edits(llama_model * model, bool unified) {
+    const bool hybrid = llama_model_is_hybrid(model);
     session s(model, 0.25f, unified, GGML_TYPE_F16, GGML_TYPE_F16, true);
     llama_memory_t mem = llama_get_memory(s.ctx);
     // the end of the last block counts with separate caches
     const auto all  = [&](double x) { return x > 1.0 - 1e-6 && x < (unified ? 1.0 + 1e-6 : 1.4); };
     const auto part = [](double x) { return x > 0.1 && x < 0.6; };
-    s.prompt(0, 0, 900, 0); s.prompt(1, 0, 800, 1);
+    s.prompt(0, 0, 850, 0);
+    // a recurrent state cannot be cut, so for a hybrid model it is saved here and brought back before the cut, like the checkpoints of the server
+    std::vector<uint8_t> point(hybrid ? llama_state_seq_get_size_ext(s.ctx, 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) : 0);
+    if (hybrid) { assert(llama_state_seq_get_data_ext(s.ctx, point.data(), point.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) == point.size()); }
+    s.prompt(0, 850, 900, 0); s.prompt(1, 0, 800, 1);
     assert(all(s.step(0, 900, 901)) && part(s.step(0, 901, 902)) && all(s.step(1, 800, 801)) && part(s.step(0, 902, 903)) && part(s.step(1, 801, 802)));
     // a cut, and the other chat does not notice
-    llama_memory_seq_rm(mem, 0, 850, -1);
+    if (hybrid) {
+        assert(!llama_memory_seq_rm(mem, 0, 850, -1)); // refused, and nothing happened to the chat
+        assert(part(s.step(0, 903, 904)));
+        assert(llama_state_seq_set_data_ext(s.ctx, point.data(), point.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) > 0);
+    }
+    assert(llama_memory_seq_rm(mem, 0, 850, -1));
     assert(all(s.step(0, 850, 851)) && part(s.step(1, 802, 803)) && part(s.step(0, 851, 852)));
     // removing nothing is no edit
     llama_memory_seq_rm(mem, 0, 852, -1);
@@ -295,7 +305,7 @@ static void test_edits(llama_model * model, bool unified) {
     s.prompt(0, 853, 860, 0);
     assert(all(s.step(0, 860, 861)) && part(s.step(0, 861, 862)));
     // a shift
-    if (llama_memory_can_shift(mem)) {
+    if (!hybrid && llama_memory_can_shift(mem)) {
         llama_memory_seq_rm(mem, 0, 100, 200);
         llama_memory_seq_add(mem, 0, 200, -1, -100);
         assert(all(s.step(0, 762, 763)));
@@ -349,22 +359,26 @@ int main(int argc, char ** argv) {
         llama_model * model = llama_model_load_from_file(argv[i], mp);
         assert(model);
         const int  n_layer = llama_model_n_layer(model);
-        const bool window  = llama_model_n_swa(model) > 0;
-        printf("%s: %d heads on %d%s\n", argv[i], llama_model_n_head(model), llama_model_n_head_kv(model), window ? ", sliding window" : "");
+        const bool window  = llama_model_n_swa(model) > 0, hybrid = llama_model_is_hybrid(model);
+        printf("%s: %d heads on %d%s\n", argv[i], llama_model_n_head(model), llama_model_n_head_kv(model), window ? ", sliding window" : hybrid ? ", hybrid" : "");
         for (ggml_type type : { GGML_TYPE_F16, GGML_TYPE_Q8_0 }) {
             for (bool unified : { false, true }) {
                 for (chats how : { ONE, TURNS, TOGETHER }) {
                     n_warned = 0;
                     const auto ref = run(model, -1.0f, unified, type, type, how);
                     assert(seen.n_ops == 0 && seen.n_host == 0 && n_warned == 0);
+                    // the layers that look back, all but the recurrent ones of a hybrid model
+                    const int n_attn = seen.n_attn, n_all = 20*n_layer*(how == TURNS ? 2 : 1);
+                    assert(hybrid ? n_attn > 0 && n_attn < n_all : n_attn == n_all);
                     const auto a = run(model, 1.0f, unified, type, type, how);
                     const int n_ops = seen.n_ops, n_host = seen.n_host;
                     const auto b = run(model, 0.5f, unified, type, type, how), c = run(model, 0.5f, unified, type, type, how, false), d = run(model, 0.5f, unified, type, type, how, false);
                     printf("  %-4s %s cache, %-12s: used %4d times, difference %.1e, with half read %.1e\n", ggml_type_name(type), unified ? "unified " : "separate", chats_name[how], n_ops, nmse(a, ref), nmse(b, ref));
                     // tl: verifies llama-fork/REQ-0003, llama-fork/REQ-0022, llama-fork/TEST-0022
-                    if (window) { assert(n_ops == 0 && n_host == 0 && a == ref && b == ref); continue; }
-                    // tl: verifies llama-fork/REQ-0021, llama-fork/REQ-0022, llama-fork/TEST-0021
-                    assert(n_ops == 20*n_layer*(how == TURNS ? 2 : 1) && n_host == 0 && n_warned == 0);
+                    // tl: verifies llama-fork/REQ-0020, each of the four contexts says once that it does not use them
+                    if (window) { assert(n_ops == 0 && n_host == 0 && n_warned == 4 && a == ref && b == ref); continue; }
+                    // tl: verifies llama-fork/REQ-0021, llama-fork/REQ-0022, llama-fork/REQ-0031, llama-fork/TEST-0021, llama-fork/TEST-0032
+                    assert(n_ops == n_attn && n_host == 0 && n_warned == 0);
                     assert(nmse(a, ref) < 1e-6);
                     assert(nmse(b, ref) > 1e-9 && nmse(b, ref) < 0.1); // a memory that got lost would read everything and differ in nothing
                     assert(c == d);                                     // the same choice and the same bits in every run
@@ -392,9 +406,9 @@ int main(int argc, char ** argv) {
                 n_warned = 0;
                 const auto ref = run(model, -1.0f, true, type, type, ONE);
                 const int n_attn = seen.n_attn, n_host = seen.n_host;
-                assert(n_attn == 20*n_layer && n_host == 20*(n_layer - 1));
+                assert(hybrid ? n_attn > 0 : n_attn == 20*n_layer && n_host == 20*(n_layer - 1));
                 const auto a = run(model, 1.0f, true, type, type, ONE);
-                assert(seen.n_ops == 20*n_layer && seen.n_host == 0 && n_warned == 0); // every layer through the blocks, none by the normal attention
+                assert(seen.n_ops == n_attn && seen.n_host == 0 && n_warned == 0); // every layer through the blocks, none by the normal attention
                 const auto b = run(model, 0.5f, true, type, type, ONE), c = run(model, 0.5f, true, type, type, ONE, false), d = run(model, 0.5f, true, type, type, ONE, false);
                 printf("  %-4s one of %d layers on the card: difference %.1e, with half read %.1e\n", ggml_type_name(type), n_layer, nmse(a, ref), nmse(b, ref));
                 assert(nmse(a, ref) < 1e-6);

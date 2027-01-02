@@ -1,0 +1,18 @@
+uid: TEST-0032
+type: test
+status: proposed
+title: A hybrid model on a card reads blocks in every layer that looks back
+text: tests/test-attn-blocks-cuda.cpp with a tiny Qwen3.5 model, whose every other
+  layer is recurrent. Blocks are read exactly as often as the normal attention runs,
+  for one chat, two in turns and two together. A share of 1 differs from the normal
+  attention by rounding only, half differs and repeats to the bit. A cut is refused
+  while the recurrent state has no earlier point, and after such a point is brought
+  back the next token is read in full once, then in part.
+normative: false
+links:
+- target: REQ-0031
+  type: verifies
+  stamp: sha256:494f46f1202df85b73d694115b5eca169399956a2cbc22c2225ffb412a1b3b09
+attrs:
+  method: automated
+  origin: ai
