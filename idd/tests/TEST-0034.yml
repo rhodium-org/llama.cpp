@@ -1,0 +1,14 @@
+uid: TEST-0034
+type: test
+status: proposed
+title: The branch contains a versioned release and nothing newer
+text: The image workflow stops unless the newest commit that the branch shares with
+  the main project is one that a version tag v*.*.* points at.
+normative: false
+links:
+- target: REQ-0032
+  type: verifies
+  stamp: sha256:8f88cb6e6153fdf1ea00ef0223e19a8a6caeb2bd04673810de1aa93a7034cbe2
+attrs:
+  method: automated
+  origin: ai

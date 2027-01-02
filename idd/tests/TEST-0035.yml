@@ -1,0 +1,16 @@
+uid: TEST-0035
+type: test
+status: proposed
+title: Nothing is published before tests and scan
+text: The image workflow publishes in its last steps, and the server only for the
+  branches for work. A failed attention test, or a serious fault with a fix in the
+  image, ends it earlier, so the registry has no image of that commit.
+normative: false
+links:
+- target: REQ-0033
+  type: verifies
+  stamp: sha256:fc4816d4048ed871e2746b58b99bac07faee06c2dbcf2779df70ad6b98f5f1ca
+attrs:
+  method: automated
+  origin: ai
+reviewed: sha256:8af2a3b36e5633b839a6acd9975094dbe600c2c1672e27f966e3606921226462

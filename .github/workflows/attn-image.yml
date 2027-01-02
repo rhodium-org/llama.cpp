@@ -1,0 +1,108 @@
+# Builds the server of this fork for NVIDIA cards, tests it on a processor, scans it, and publishes it only then.
+# A change goes to try/<name> first, which publishes only the image test-cuda-<commit>. It holds the tests that need a card: run it where
+# there is one. When they have passed, the same commit goes to stable/<name>, which publishes the server too.
+# Not for pull requests: it may write packages.
+# tl: implements llama-fork/REQ-0032, llama-fork/REQ-0033, verifies llama-fork/TEST-0034, llama-fork/TEST-0035
+name: Attention image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['stable/**', 'try/**']
+    paths-ignore: ['idd/**', '**/*.md']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attn-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CUDA_VERSION: 12.8.1
+  # the cards it is for, separated by semicolons: 75 = Turing, 86 = Ampere, 89 = Ada, 120 = Blackwell
+  ARCHS: ${{ vars.ATTN_IMAGE_ARCHS || '75-real;86-real' }}
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: The newest commit shared with the main project is a versioned release
+        run: |
+          git fetch -q --filter=blob:none https://github.com/ggml-org/llama.cpp master '+refs/tags/v*:refs/tags/main-project/v*'
+          base=$(git merge-base HEAD FETCH_HEAD)
+          release=$(git tag --points-at "$base" --list 'main-project/v*.*.*' | head -1)
+          [ -n "$release" ] || { echo "::error::$base is not a versioned release of the main project"; exit 1; }
+          echo "release ${release#main-project/}"
+          echo "RELEASE=${release#main-project/}" >> "$GITHUB_ENV"
+
+      - name: Make room for the toolkit
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; df -h / | tail -1
+
+      - name: Compiled files of earlier runs
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ccache
+          key: attn-image-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: attn-image-
+
+      - name: Build and test on the processor
+        id: build
+        run: |
+          mkdir -p ccache
+          docker run --rm -v "$PWD:/src" -w /src -e ARCHS -e CCACHE_DIR=/src/ccache "nvidia/cuda:$CUDA_VERSION-devel-ubuntu24.04" scripts/attn-image-build.sh image
+          sudo chown -R "$USER" image ccache
+
+      - name: Keep the compiled files, also of a failed run
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ccache
+          key: attn-image-${{ github.sha }}-${{ github.run_attempt }}
+
+      - name: Image
+        run: |
+          docker rmi "nvidia/cuda:$CUDA_VERSION-devel-ubuntu24.04"
+          for target in server test; do
+            docker build -q -f .devops/attn-server.Dockerfile --target $target --build-arg CUDA_VERSION --build-arg PATCH_EPOCH=${{ github.run_id }} \
+              --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} --label org.opencontainers.image.revision=$GITHUB_SHA \
+              --label org.opencontainers.image.version=$RELEASE -t attn-image:$target image
+          done
+          docker run --rm --entrypoint sh attn-image:server -c 'id -u; ls -la /app | head -30; ldd /app/llama-server | grep "not found" || true'
+
+      - name: Scan
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: attn-image:server
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          timeout: 30m0s
+
+      - uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee # v4.2.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the tests for a card
+        run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          docker tag attn-image:test "$image:test-cuda-$GITHUB_SHA"; docker push -q "$image:test-cuda-$GITHUB_SHA"
+
+      - name: Publish the server
+        if: startsWith(github.ref, 'refs/heads/stable/')
+        run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          for tag in "server-cuda-$GITHUB_SHA" "server-cuda-$RELEASE-$GITHUB_RUN_NUMBER" "ts-$(date +%s)"; do docker tag attn-image:server "$image:$tag"; docker push -q "$image:$tag"; done

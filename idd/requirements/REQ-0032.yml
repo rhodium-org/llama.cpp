@@ -1,0 +1,25 @@
+uid: REQ-0032
+type: requirement
+status: proposed
+title: Follow the versioned releases of the main project
+text: The branch that is used for work contains a versioned release of the main project,
+  v1.3.0 or later, and nothing newer from there. A new release is merged as a whole,
+  and the branch moves only after the tests of this fork have passed on a processor
+  and on a card.
+rationale: 'Until 1 January 2027 the fork stood between releases and no build of
+  it could be named. v1.3.0 merged without a conflict. For the next release: the
+  main project then keeps several graphs and runs batches of few tokens on schedulers
+  of their own. Blocks are still chosen before a graph is looked up, and waiting
+  for the report and the scheduler given to the attention must follow the graph that
+  runs.'
+normative: true
+links:
+- target: INT-0002
+  type: derives_from
+  stamp: sha256:1b2d3861cc278291ab81f00c21c33a35f928d8866500be1f850b85fa1b3fb334
+- target: RSK-0001
+  type: mitigates
+  stamp: sha256:ab1dee729f94e035a6c2ec65bd334dd48b4c048a5d54c2e0cb96481336c147c9
+attrs:
+  priority: must
+  origin: hybrid

@@ -1,0 +1,23 @@
+uid: REQ-0033
+type: requirement
+status: proposed
+title: Build the server image by machine and publish only what passed
+text: Every push to a branch for trials or for work builds the CUDA server, runs
+  the attention tests on a processor and scans the image. Nothing is published unless
+  the tests pass and the scan finds no serious fault that has a fix. From a trial
+  branch only the image with the tests for a card is published, from the branch for
+  work the server too.
+rationale: The machines that build have no card. With an image of tests, a card can
+  be tested without building there, and before anyone can install the server. Pull
+  requests do not build it, because it may write packages.
+normative: true
+links:
+- target: INT-0002
+  type: derives_from
+  stamp: sha256:1b2d3861cc278291ab81f00c21c33a35f928d8866500be1f850b85fa1b3fb334
+- target: RSK-0001
+  type: mitigates
+  stamp: sha256:ab1dee729f94e035a6c2ec65bd334dd48b4c048a5d54c2e0cb96481336c147c9
+attrs:
+  priority: must
+  origin: hybrid
